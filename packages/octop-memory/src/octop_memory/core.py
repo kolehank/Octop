@@ -13,7 +13,16 @@ from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from octop_memory.storage.backends import _UNSET, MemoryBackend, _Unset
+from octop_memory.domain import codex_review
+from octop_memory.domain.capture import receipt_key, stored_event_key, verify_capture_revision
+from octop_memory.storage.backends import (
+    _UNSET,
+    CodexReviewBackend,
+    MemoryBackend,
+    RawCaptureBackend,
+    SearchIndexMaintenance,
+    _Unset,
+)
 from octop_memory.storage.driver_errors import DRIVER_ERRORS, VECTOR_ERRORS
 from octop_memory.types import (
     ActiveEntity,
@@ -22,6 +31,7 @@ from octop_memory.types import (
     Candidate,
     CandidateStatus,
     CandidateType,
+    CodexFact,
     ConfidenceLevel,
     DigestPeriod,
     DigestRecord,
@@ -41,6 +51,7 @@ from octop_memory.types import (
 
 if TYPE_CHECKING:
     from octop_memory.pipeline.promotion import PromotionResult
+    from octop_memory.storage.backends.postgres import PostgresMemoryBackend
     from octop_memory.storage.vector import EmbeddingProvider, VectorIndex
 
 logger = logging.getLogger("octop_memory")
@@ -344,6 +355,48 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         """
         self._backend.save_raw_batch(events)
 
+    def capture_raw_batch(
+        self, caller: str, session: str, events: list[RawEvent], source_keys: list[str], *, policy: str = ""
+    ) -> tuple[int, list[RawEvent]]:
+        """Persist one MCP batch and return evidence in delivery order, including retries."""
+        backend = self._backend
+        if not isinstance(backend, RawCaptureBackend):
+            raise NotImplementedError("Backend does not support durable capture receipts")
+        if len(events) > 200 or any(e.user != caller or e.session_id != session for e in events):
+            raise ValueError("Capture batch must be scoped to one caller/session and at most 200 events")
+        keyed: dict[str, RawEvent] = {}
+        for key, event in zip(source_keys, events, strict=True):
+            previous = keyed.setdefault(receipt_key(caller, session, key), event)
+            verify_capture_revision(previous, event)
+        marker = receipt_key(caller, session)
+        with backend.transaction():
+            # The marker and backfill commit together. The first operation takes
+            # the writer lock on SQLite before any reads; PostgreSQL contenders
+            # wait on the unique key if another process is still bootstrapping.
+            if not backend.claim_capture_keys({marker: ""}):
+                for page in backend.capture_history_pages(caller, session):
+                    legacy: dict[str, str] = {}
+                    for row in page:
+                        legacy.setdefault(receipt_key(caller, session, stored_event_key(row)), row.id)
+                    backend.claim_capture_keys(legacy)
+
+            existing = backend.claim_capture_keys({key: e.id for key, e in keyed.items()}, policy)
+            fresh = [e for key, e in keyed.items() if key not in existing]
+            # A receipt outlives a pruned raw. A late retry cannot resurrect
+            # deleted content or return an evidence ID that no longer resolves.
+            saved = {e.id: e for e in backend.get_raw_events_by_ids([raw_id for raw_id, _ in existing.values()])}
+            evidence = []
+            for key, event in keyed.items():
+                if key not in existing:
+                    evidence.append(event)
+                    continue
+                raw_id, prior_policy = existing[key]
+                if prior := saved.get(raw_id):
+                    verify_capture_revision(prior, event, compare_content=prior_policy == policy)
+                    evidence.append(prior)
+            backend.save_raw_batch(fresh)
+            return len(fresh), evidence
+
     def get_raw(self, event_id: str) -> RawEvent | None:
         """Fetch a raw event by id, or ``None`` if not found."""
         return self._backend.get_raw(event_id)
@@ -372,8 +425,18 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
             limit=limit,
         )
 
+    def raw_search_index_ready(self) -> bool:
+        """Custom backends without versioned indexes manage their own search."""
+        return not isinstance(self._backend, SearchIndexMaintenance) or self._backend.raw_search_index_ready()
+
+    def upgrade_search_index(self) -> bool:
+        """Run the built-in backend's offline search index upgrade."""
+        if not isinstance(self._backend, SearchIndexMaintenance):
+            raise NotImplementedError("This backend does not provide a search index upgrade")
+        return self._backend.upgrade_search_index()
+
     def search_raw(self, query: str, *, limit: int = 10) -> list[RawEvent]:
-        """FTS5 full-text search over raw event content."""
+        """Search the text of raw events and return the original records."""
         return self._backend.search_raw(query, limit=limit)
 
     def get_raw_events_by_ids(self, event_ids: list[str]) -> list[RawEvent]:
@@ -402,6 +465,226 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
 
     def get_candidate(self, candidate_id: str) -> Candidate | None:
         return self._backend.get_candidate(candidate_id)
+
+    def propose_quote(
+        self,
+        event_id: str,
+        quote: str,
+        *,
+        caller: str,
+        kind: Literal["Preference", "Decision", "Fact"],
+        review_model: str | None = None,
+    ) -> Candidate:
+        """Queue an exact excerpt from the caller's stored user message for review."""
+        fact = CodexFact(event_id, kind, quote.strip(), quote.strip())
+        event = self._proposal_evidence(fact, caller)
+        candidate_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"octop:proposal:{event.id}:{fact.quote}"))
+        existing = self.get_candidate(candidate_id)
+        if existing:
+            return existing
+        proposal = self._quote_candidate(fact, event, candidate_id, "host-quote/v1", review_model)
+        try:
+            with self._backend.transaction():
+                self.add_candidate(proposal)
+        except DRIVER_ERRORS:
+            # Another server process may have committed the same quote first.
+            if existing := self.get_candidate(candidate_id):
+                return existing
+            raise
+        return proposal
+
+    def _proposal_evidence(self, fact: CodexFact, caller: str) -> RawEvent:
+        event = self.get_raw(fact.event_id)
+        if not caller or event is None or event.user != caller or event.event_type != "user_message":
+            raise ValueError("user evidence is unavailable")
+        if (
+            event.payload.get("content_redacted")
+            or not fact.quote.strip()
+            or len(fact.quote) > 200
+            or fact.quote not in event.content
+        ):
+            raise ValueError("quote must match the stored user evidence")
+        return event
+
+    def propose_codex_facts(
+        self, facts: list[CodexFact], *, caller: str, review_model: str | None = None
+    ) -> list[Candidate]:
+        """Accept one atomic batch per captured Codex turn; retry returns the first batch."""
+        if not 1 <= len(facts) <= 3:
+            raise ValueError("expected one to three facts")
+        events = [self._proposal_evidence(fact, caller) for fact in facts]
+        first = events[0]
+        turn = first.payload.get("turn_id")
+        if (
+            not turn
+            or not first.session_id
+            or any(
+                event.host != "codex"
+                or event.session_id != first.session_id
+                or event.payload.get("turn_id") != turn
+                or not (event.payload.get("codex_review") or event.payload.get("octop_model_review"))
+                for event in events
+            )
+        ):
+            raise ValueError("facts must cite eligible user evidence from the same Codex turn")
+        assertions = [fact.assertion.strip() for fact in facts]
+        if len(set(assertions)) != len(facts) or any(not 1 <= len(text) <= 400 for text in assertions):
+            raise ValueError("each fact needs a distinct, non-empty assertion of at most 400 characters")
+
+        sentence_endings = " .!?。！？"  # noqa: RUF001 — includes Chinese sentence punctuation
+        if any(
+            assertion.rstrip(sentence_endings) == fact.quote.strip().rstrip(sentence_endings)
+            for assertion, fact in zip(assertions, facts, strict=True)
+        ):
+            raise ValueError(
+                "write an independent statement for assertion; preserve the user's exact words only in quote"
+            )
+
+        # Fixed slots identify a complete turn even if a model rephrases facts on redelivery.
+        key = json.dumps([caller, first.session_id, turn], ensure_ascii=False)
+        slots = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"octop:codex-facts:{key}:{i}")) for i in range(3)]
+
+        def existing_batch() -> list[Candidate]:
+            first_candidate = self.get_candidate(slots[0])
+            if first_candidate is None:
+                return []
+            return [first_candidate, *(c for slot in slots[1:] if (c := self.get_candidate(slot)) is not None)]
+
+        receipt = "codex.facts." + slots[0]
+        with self._backend.transaction():
+            # Acquire the same writer lock before reading a turn or any of its targets.
+            self.set_meta("codex.writer." + caller, "1")
+            prior = self.get_meta(receipt)
+            if prior is not None:
+                return [c for cid in json.loads(prior) if (c := self.get_candidate(cid))]
+            if existing := existing_batch():
+                return existing  # turns captured before reconciliation receipts
+            accepted = []
+            for fact, event, slot in zip(facts, events, slots, strict=False):
+                eligible, explicit = codex_review.classify_evidence(event.content, fact.quote)
+                if eligible:
+                    accepted.append(self._apply_codex_fact(fact, event, slot, caller, review_model, explicit))
+            self.set_meta(receipt, json.dumps([c.id for c in accepted]))
+            return accepted
+
+    def related_codex_facts(self, caller: str, texts: list[str]) -> list[dict[str, Any]]:
+        return codex_review.related(self._codex_fact_targets(caller), texts)
+
+    def _codex_fact_targets(self, caller: str) -> list[dict[str, Any]]:
+        records = self._backend.codex_fact_targets(caller)
+        for record in records:
+            if record.pop("candidate_assertion") != record["assertion"]:
+                # A dashboard edit may change even the subject of this atom.
+                record.update(scope=None, aspect=None, value=None)
+        return records
+
+    def _apply_codex_fact(
+        self, fact: CodexFact, event: RawEvent, slot: str, caller: str, review_model: str | None, explicit: bool
+    ) -> Candidate:
+        from octop_memory.pipeline.promotion import PromotionWorker
+
+        labels = {k: getattr(fact, k).strip() for k in ("scope", "aspect", "value")}
+        if any(len(label) > 160 for label in labels.values()):
+            raise ValueError("fact labels must be at most 160 characters")
+        candidate = self._quote_candidate(fact, event, slot, "host-facts/v2", review_model)
+        candidate.payload.update(labels)
+        records = self._codex_fact_targets(caller)
+        choices = codex_review.related(records, [event.content])
+        norm = codex_review.normalized
+        same_slot = [
+            row
+            for row in records
+            if labels["scope"]
+            and labels["aspect"]
+            and all(norm(row[k] or "") == norm(labels[k]) for k in ("scope", "aspect"))
+        ]
+        target = next((r for r in choices if r["target_id"] == fact.target_id), None)
+        relation = fact.relation
+        if target is None and not fact.target_id:
+            exact = [r for r in choices if norm(r["assertion"]) == norm(candidate.assertion)]
+            if len(same_slot) == 1:
+                target = same_slot[0]
+            elif len(exact) == 1:
+                target = exact[0]
+        if target:
+            original = self.get_candidate(target["candidate_id"])
+            atom = self.get_atom(target["atom_id"]) if target["atom_id"] else None
+            assert original is not None
+            known_slot = bool(target["scope"] and target["aspect"])
+            matches_scope = not known_slot or target in same_slot
+            old_value = norm(target["value"] or "")
+            new_value = norm(labels["value"])
+            if (
+                relation != "conflict"
+                and matches_scope
+                and (len(same_slot) <= 1)
+                and (
+                    (old_value and old_value == new_value)
+                    or norm(target["assertion"]) == norm(candidate.assertion)
+                    or (relation == "repeat" and not (old_value and new_value and old_value != new_value))
+                )
+            ):
+                self._backend.append_codex_evidence(original, atom, event.id, fact.quote)
+                return original
+            if not matches_scope and relation == "new":
+                target = None
+            else:
+                if matches_scope and len(same_slot) <= 1:
+                    candidate.payload["codex_target"] = target["target_id"]
+                # An out-of-order turn cannot replace a later decision.
+                sources = self.get_raw_events_by_ids(atom.raw_event_ids if atom else original.raw_event_ids)
+                newer = all(src.timestamp <= event.timestamp for src in sources)
+                if (
+                    relation == "change"
+                    and fact.target_id == target["target_id"]
+                    and explicit
+                    and matches_scope
+                    and len(same_slot) <= 1
+                    and newer
+                    and (not atom or original.assertion == atom.assertion or atom.created_at <= event.timestamp)
+                ):
+                    self.add_candidate(candidate)
+                    if atom:
+                        PromotionWorker(self).replace_from_evidence(candidate, atom, actor="auto")
+                    elif not self._backend.retire_codex_draft(original.id, candidate.id):
+                        raise ValueError("draft changed during review")
+                    return self.get_candidate(candidate.id) or candidate
+        if target or fact.target_id or len(same_slot) > 1 or relation != "new":
+            candidate.status = "conflict"
+            candidate.promotion_reason = "Review the possible change against the previous fact."
+        self.add_candidate(candidate)
+        return candidate
+
+    @staticmethod
+    def _quote_candidate(
+        fact: CodexFact, event: RawEvent, candidate_id: str, version: str, review_model: str | None
+    ) -> Candidate:
+        assertion = fact.assertion.strip()
+        return Candidate(
+            id=candidate_id,
+            raw_event_ids=[event.id],
+            candidate_type=fact.kind,
+            status="needs_review",
+            title=assertion[:80],
+            assertion=assertion,
+            verbatim_quote=fact.quote,
+            quote_event_id=event.id,
+            subject_name="User" if fact.kind == "Preference" else assertion[:80],
+            subject_entity_type="User" if fact.kind == "Preference" else fact.kind,
+            target_entity_id=None,
+            confidence="medium",
+            importance="medium",
+            recommended_action="needs_review",
+            promotion_reason="Proposed by the conversation model for human review",
+            extractor_version=version,
+            created_at=datetime.now(UTC),
+            session_id=event.session_id,
+            payload={
+                "source_model": review_model
+                if event.payload.get("octop_model_review")
+                else event.payload.get("source_model")
+            },
+        )
 
     def list_candidates(
         self,
@@ -450,8 +733,10 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
     # ------------------------------------------------------------------
 
     def add_atom(self, atom: AtomCard, *, parent_id: str | None = None) -> None:
-        self._backend.save_atom(atom)
-        self._link_atom_to_tree(atom, parent_id=parent_id)
+        with self._backend.transaction():
+            self._backend.save_atom(atom)
+            if atom.deprecated_at is None:
+                self._link_atom_to_tree(atom, parent_id=parent_id)
 
     def get_atom(self, atom_id: str) -> AtomCard | None:
         return self._backend.get_atom(atom_id)
@@ -512,7 +797,7 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
 
         Side effects performed atomically with the backend update:
 
-        * ``deprecated_at`` is set on the atom row.
+        * ``deprecated_at`` is set and the atom's tree leaf is removed.
         * The owning entity's ``atom_count`` is decremented by 1.
         * The owning entity page is marked dirty so the next regen
           picks up the loss of evidence.
@@ -529,25 +814,26 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
             return False
 
         timestamp = when or datetime.now(UTC)
-        updated = self._backend.deprecate_atom(atom_id, deprecated_at=timestamp)
-        if not updated:
-            return False
+        with self._backend.transaction():
+            updated = self._backend.deprecate_atom(atom_id, deprecated_at=timestamp)
+            if not updated:
+                return False
 
-        self._backend.bump_entity_atom_count(atom.entity_id, delta=-1)
-        self._backend.mark_entity_page_dirty(atom.entity_id, when=timestamp)
-        self._backend.append_journal(
-            JournalEntry(
-                id=str(uuid.uuid4()),
-                timestamp=timestamp,
-                action="deprecate",
-                actor=actor,
-                target_entity_id=atom.entity_id,
-                target_atom_id=atom.id,
-                target_candidate_id=atom.candidate_id,
-                before={"assertion": atom.assertion},
-                note=note or "Atom deprecated without replacement.",
+            self._backend.bump_entity_atom_count(atom.entity_id, delta=-1)
+            self._backend.mark_entity_page_dirty(atom.entity_id, when=timestamp)
+            self._backend.append_journal(
+                JournalEntry(
+                    id=str(uuid.uuid4()),
+                    timestamp=timestamp,
+                    action="deprecate",
+                    actor=actor,
+                    target_entity_id=atom.entity_id,
+                    target_atom_id=atom.id,
+                    target_candidate_id=atom.candidate_id,
+                    before={"assertion": atom.assertion},
+                    note=note or "Atom deprecated without replacement.",
+                )
             )
-        )
         return True
 
     def create_atom(
@@ -652,7 +938,7 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
             self.mark_entity_page_dirty(entity.id, when=now)
             if created_entity:
                 normalized = normalize_alias(entity.canonical_name)
-                if normalized and self.find_entity_by_alias(normalized) is None:
+                if normalized:
                     self.add_alias(
                         Alias(
                             alias=normalized,
@@ -711,6 +997,7 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         deprecated.
         """
         from octop_memory.domain.alias import normalize_alias
+        from octop_memory.domain.search_terms import search_phrases
 
         text = assertion.strip()
         if not text:
@@ -729,6 +1016,14 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         now = datetime.now(UTC)
         new_atom: AtomCard
         with self._backend.transaction():
+            # A correction can change the topic. Discard inferred phrases from the
+            # previous assertion and retain its subject and imported index terms.
+            source = self.get_candidate(old.candidate_id)
+            inferred = (
+                set(search_phrases(source.payload.get("search_phrases"), subject=source.subject_name))
+                if source
+                else set()
+            )
             new_atom = AtomCard(
                 id=str(uuid.uuid4()),
                 entity_id=old.entity_id,
@@ -737,7 +1032,7 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
                 assertion=text,
                 verbatim_quote=old.verbatim_quote,
                 quote_event_id=old.quote_event_id,
-                search_terms=list(old.search_terms),
+                search_terms=[term for term in old.search_terms if term not in inferred],
                 occurred_at=old.occurred_at,
                 confidence=old.confidence,
                 importance=old.importance,
@@ -780,6 +1075,17 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         limit: int = 10,
     ) -> list[AtomCard]:
         return self._backend.search_atoms(query, include_deprecated=include_deprecated, limit=limit)
+
+    def search_atom_terms(
+        self,
+        terms: Sequence[str],
+        *,
+        entity_ids: Sequence[str] = (),
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 20,
+    ) -> list[AtomCard]:
+        return self._backend.search_atom_terms(terms, entity_ids=entity_ids, start=start, end=end, limit=limit)
 
     def search_atoms_by_time_range(
         self,
@@ -1008,6 +1314,10 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
     def add_alias(self, alias: Alias) -> None:
         self._backend.save_alias(alias)
 
+    def match_entity_names(self, names: Sequence[str]) -> dict[str, list[Entity]]:
+        """Return every owner of each normalized name or alias within this namespace."""
+        return self._backend.match_entity_names(names)
+
     def find_entity_by_alias(self, alias: str) -> Entity | None:
         """Look up the entity that the given (already-normalized) alias resolves to."""
         return self._backend.find_entity_by_alias(alias)
@@ -1046,11 +1356,159 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
             dry_run=dry_run,
         )
 
+    def delete_rejected_candidates(
+        self,
+        *,
+        before: datetime,
+        limit: int,
+        dry_run: bool = False,
+    ) -> int:
+        """Delete expired rejected candidates."""
+        return self._backend.delete_rejected_candidates(
+            before=before,
+            limit=limit,
+            dry_run=dry_run,
+        )
+
+    def delete_deprecated_atoms(
+        self,
+        *,
+        before: datetime,
+        limit: int,
+        dry_run: bool = False,
+    ) -> int:
+        """Delete expired deprecated atoms."""
+        return self._backend.delete_deprecated_atoms(
+            before=before,
+            limit=limit,
+            dry_run=dry_run,
+        )
+
+    def delete_orphan_raw_events(
+        self,
+        *,
+        before: datetime,
+        limit: int,
+        dry_run: bool = False,
+    ) -> int:
+        """Delete expired unreferenced raw events without hydrating payloads."""
+        return self._backend.delete_orphan_raw_events(
+            before=before,
+            limit=limit,
+            dry_run=dry_run,
+        )
+
     def get_meta(self, key: str) -> str | None:
         return self._backend.get_meta(key)
 
+    def legacy_schema_status(self) -> dict[str, Any]:
+        """Memory of this namespace left in the pre-1.0 ``harness_memory`` schema.
+
+        PostgreSQL only: SQLite never used that schema and reports
+        ``{"supported": False, "pending": False}``. ``pending`` means old rows
+        exist but were not copied, because this namespace already had new
+        memory when it was opened; :meth:`merge_legacy_schema` merges them.
+        """
+        backend = self._postgres_backend()
+        if backend is None:
+            return {"supported": False, "pending": False}
+        return backend.legacy_schema_status()
+
+    def merge_legacy_schema(self, *, dry_run: bool = True) -> dict[str, Any]:
+        """Merge this namespace's pre-1.0 PostgreSQL memory into the current tables.
+
+        ``dry_run`` (the default) only reports per table how many rows would be
+        inserted and how many skipped because a row with the same key exists.
+        Otherwise copies in one transaction and records that the namespace is
+        migrated. Similar entities or branches may then exist twice. Raises
+        ``NotImplementedError`` on SQLite, which has nothing to merge.
+        """
+        backend = self._postgres_backend()
+        if backend is None:
+            raise NotImplementedError("merge_legacy_schema applies only to the PostgreSQL backend")
+        return backend.merge_legacy_schema(dry_run=dry_run)
+
     def set_meta(self, key: str, value: str) -> None:
         self._backend.set_meta(key, value)
+
+    def get_last_codex_review(self, caller: str | None = None) -> dict[str, Any] | None:
+        """Project the last eligible turn, distinguishing delivery, completion and submission."""
+        if not isinstance(self._backend, CodexReviewBackend):
+            return None
+        evidence = self._backend.latest_codex_review_evidence(caller)
+        if evidence is None:
+            return None
+        status = "captured"
+        key = json.dumps([evidence.caller, evidence.session_id, evidence.turn_id], ensure_ascii=False)
+        first_slot = uuid.uuid5(uuid.NAMESPACE_URL, f"octop:codex-facts:{key}:0")
+        reconciled = json.loads(self.get_meta("codex.facts." + str(first_slot)) or "[]")
+        proposals = max(evidence.proposals, len(reconciled))
+        if proposals:
+            status = "proposed"
+        elif self.get_meta("codex_review_finished") == evidence.cursor:
+            status = "finished_without_proposal"
+        return {
+            "timestamp": evidence.timestamp.isoformat(),
+            "model": evidence.model,
+            "proposals": proposals,
+            "status": status,
+        }
+
+    def get_codex_terminal_status(self, caller: str) -> dict[str, Any]:
+        """Return only mode, model and time for one terminal credential."""
+        observed = json.loads(self.get_meta(f"codex_terminal_mode.{caller}") or "null")
+        last_run = json.loads(self.get_meta(f"codex_terminal_run.{caller}") or "null")
+        historical = self.get_last_codex_review(caller=caller)
+        if historical:
+            local = {"mode": "codex", "timestamp": historical["timestamp"]}
+            if observed is None:
+                observed = local
+            if historical["status"] in {"proposed", "finished_without_proposal"}:
+                if not last_run or datetime.fromisoformat(local["timestamp"]) > datetime.fromisoformat(
+                    last_run["timestamp"]
+                ):
+                    last_run = {**local, "model": historical["model"]}
+            elif not last_run:
+                # An older installation has one completion cursor per space. A newer
+                # pending turn must not hide that receipt or attribute it to another token.
+                cursor = self.get_meta("codex_review_finished")
+                if cursor:
+                    _, _, event_id = cursor.rpartition("/")
+                    event = self.get_raw(event_id)
+                    if (
+                        event
+                        and event.user == caller
+                        and event.host == "codex"
+                        and not event.payload.get("content_redacted")
+                    ):
+                        last_run = {
+                            "mode": "codex",
+                            "timestamp": event.timestamp.astimezone(UTC).isoformat(),
+                            "model": event.payload.get("source_model"),
+                        }
+        return {"observed": observed, "last_run": last_run}
+
+    def finish_codex_review(self, *, session_id: str, turn_id: str, caller: str) -> None:
+        """A repeated or late Stop receipt must never mark a different turn complete."""
+        if not caller or not isinstance(self._backend, CodexReviewBackend):
+            return
+        evidence = self._backend.latest_codex_review_evidence(caller)
+        if evidence and (evidence.session_id, evidence.turn_id, evidence.caller) == (session_id, turn_id, caller):
+            self._backend.advance_codex_review_cursor(evidence.cursor)
+            # A repeated Stop from a local run may arrive after a newer server run.
+            previous = json.loads(self.get_meta(f"codex_terminal_run.{caller}") or "null")
+            if previous and datetime.fromisoformat(previous["timestamp"]) >= evidence.timestamp:
+                return
+            self.set_meta(
+                f"codex_terminal_run.{caller}",
+                json.dumps(
+                    {
+                        "mode": "codex",
+                        "model": evidence.model,
+                        "timestamp": evidence.timestamp.isoformat(),
+                    }
+                ),
+            )
 
     def get_last_extract_run(self) -> dict[str, Any] | None:
         """Latest extract pass summary (meta, not journal). ``None`` if never run."""
@@ -1207,6 +1665,21 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         """Get a checkpoint tuple by config. Delegates to internal checkpointer."""
         self._ensure_checkpointer()
         return self._checkpointer.get_tuple(config)
+
+    def get_delta_channel_history(self, *, config: Any, channels: Sequence[str]) -> Any:
+        """Replay PostgreSQL ancestry in one consistent read transaction."""
+        if self._checkpointer_pool is None:
+            return super().get_delta_channel_history(config=config, channels=channels)
+
+        from octop_memory.storage.backends.postgres_checkpoint_retention import read_delta_history
+
+        return read_delta_history(self._checkpointer, config, channels)
+
+    async def aget_delta_channel_history(self, *, config: Any, channels: Sequence[str]) -> Any:
+        """Use the same PostgreSQL replay view for async graph readers."""
+        if self._checkpointer_pool is None:
+            return await super().aget_delta_channel_history(config=config, channels=channels)
+        return await asyncio.to_thread(self.get_delta_channel_history, config=config, channels=channels)
 
     def put(
         self,
@@ -1384,7 +1857,11 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
                 payload={"metadata": dict(metadata) if metadata else {}},
             )
 
-            entity = self.find_entity_by_name(entity_name, entity_type="Fact")
+            key = normalize_alias(entity_name)
+            owners = [e for e in self.match_entity_names([key]).get(key, []) if e.entity_type == "Fact"]
+            if len(owners) > 1:
+                raise ValueError("ambiguous topic; supply entity_id through create_atom")
+            entity = owners[0] if owners else None
             if entity is None:
                 entity = Entity(
                     id=str(uuid.uuid4()),
@@ -1579,13 +2056,11 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
                 return existing_users[0], False
 
         normalized = normalize_alias(name)
-        if normalized:
-            aliased = self.find_entity_by_alias(normalized)
-            if aliased is not None:
-                return aliased, False
-        by_name = self.find_entity_by_name(name, entity_type=entity_type)
-        if by_name is not None:
-            return by_name, False
+        owners = [e for e in self.match_entity_names([normalized]).get(normalized, []) if e.entity_type == entity_type]
+        if len(owners) > 1:
+            raise ValueError("ambiguous entity name; supply entity_id")
+        if owners:
+            return owners[0], False
 
         now = datetime.now(UTC)
         entity = Entity(
@@ -1711,6 +2186,13 @@ class Memory(_CheckpointerBase):  # type: ignore[misc]
         except ImportError:
             return False
         return isinstance(self._backend, PostgresMemoryBackend)
+
+    def _postgres_backend(self) -> PostgresMemoryBackend | None:
+        try:
+            from octop_memory.storage.backends.postgres import PostgresMemoryBackend
+        except ImportError:
+            return None
+        return self._backend if isinstance(self._backend, PostgresMemoryBackend) else None
 
     def _ensure_checkpointer(self) -> None:
         """Resolve the checkpointer on first use, or raise a precise error.
@@ -1852,11 +2334,12 @@ def _resolve_memory_backend(
 ) -> MemoryBackend:
     """Resolve a backend type string to a MemoryBackend instance."""
     if backend_type == "sqlite":
+        from octop_memory.storage.backends.namespace import sqlite_database_path
         from octop_memory.storage.backends.sqlite import SqliteMemoryBackend
 
         return SqliteMemoryBackend(
             namespace=namespace,
-            db_path=config.get("db_path", "~/.agentbuddy/memory/session.sqlite"),
+            db_path=sqlite_database_path(config),
         )
     if backend_type == "postgres":
         try:

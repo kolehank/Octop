@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
+
+import pytest
+
 from octop.infra.backend.postgres_spec import (
     normalize_postgres_spec,
     parse_postgres_conninfo,
@@ -47,6 +51,10 @@ def test_normalize_postgres_spec_drops_uri_and_unknown_keys() -> None:
     }
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("deepagents_backends") is None,
+    reason="deepagents-backends ships with the remote-backends extra (deploy-full)",
+)
 def test_mapped_spec_is_accepted_by_postgres_config() -> None:
     from deepagents_backends import PostgresConfig
 

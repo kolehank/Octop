@@ -43,7 +43,7 @@ from octop.infra.gateway.ws import (
     WebSocketChannel,
     WebSocketHub,
 )
-from octop.infra.utils.locale import DEFAULT_LOCALE, Locale
+from octop.infra.utils.locale import DEFAULT_LOCALE, Locale, resolve_user_locale
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
@@ -53,7 +53,10 @@ logger = logging.getLogger(__name__)
 
 # Vendor channel kinds this build does not offer: existing rows are never registered,
 # and creating or switching to them is rejected.
-DISABLED_CHANNEL_KINDS: frozenset[str] = frozenset({"yuanbao"})
+# 白标：禁用国外不可直连通道（Slack/WhatsApp/Discord/Telegram）+ 腾讯元宝。
+DISABLED_CHANNEL_KINDS: frozenset[str] = frozenset(
+    {"yuanbao", "slack", "whatsapp", "discord", "telegram"}
+)
 
 # Re-export for api/cli importers
 __all__ = [
@@ -160,6 +163,7 @@ class Gateway:
         )
         if self._processor is not None:
             self._processor.replace_thread_message_repo(repos.thread_message_repo)
+            self._processor.replace_care_push_repo(repos.care_push_repo)
             self._processor.hitl_coordinator.session_policies.replace_repo(repos.thread_repo)
 
     @property
@@ -294,6 +298,7 @@ class Gateway:
             dispatcher=self._dispatcher,
             usage_repo=self._repos.usage_repo,
             thread_message_repo=self._repos.thread_message_repo,
+            care_push_repo=self._repos.care_push_repo,
             gateway=self,
             trajectory_service=self._trajectory_service,
         )
@@ -447,6 +452,7 @@ class Gateway:
         )
         row = self._repos.channel_repo.get(spec.channel_id)
         assert row is not None
+        self._sync_dm_channel_binding(row)
         if row.enabled:
             await self._safe_register_channel(row)
         else:
@@ -465,6 +471,7 @@ class Gateway:
         from octop.infra.gateway.channels.telegram_bridge import validate_telegram_config
 
         existing = self._repos.channel_repo.get(channel_id)
+        previous_kind = existing.kind if existing is not None else None
         effective_kind = kind or (existing.kind if existing else "")
         if effective_kind == "telegram":
             config = (
@@ -481,6 +488,8 @@ class Gateway:
             enabled=bool(enabled) if enabled is not None else None,
         )
         row = self._repos.channel_repo.get(channel_id)
+        if row is not None:
+            self._sync_dm_channel_binding(row, previous_kind=previous_kind)
         await self._unregister(channel_id)
         if row and row.enabled:
             await self._safe_register_channel(row)
@@ -489,9 +498,32 @@ class Gateway:
         return row
 
     async def delete_channel(self, channel_id: str) -> None:
+        row = self._repos.channel_repo.get(channel_id)
         self._repos.channel_repo.delete(channel_id)
+        if row is not None:
+            self._repos.session_repo.clear_dm_channel(
+                agent_id=row.agent_id,
+                channel_type=row.kind,
+                channel_id=row.channel_id,
+            )
         await self._unregister(channel_id)
         self._runtime_status.pop(channel_id, None)
+
+    def _sync_dm_channel_binding(
+        self, row: ChannelRow, *, previous_kind: str | None = None
+    ) -> None:
+        """Keep direct-message sessions on the binding just saved."""
+        if previous_kind and previous_kind != row.kind:
+            self._repos.session_repo.clear_dm_channel(
+                agent_id=row.agent_id,
+                channel_type=previous_kind,
+                channel_id=row.channel_id,
+            )
+        self._repos.session_repo.assign_dm_channel(
+            agent_id=row.agent_id,
+            channel_type=row.kind,
+            channel_id=row.channel_id,
+        )
 
     def require_session(self, agent_id: str, session_key: str) -> SessionRow:
         """Return a session after validating its owning agent."""
@@ -558,17 +590,24 @@ class Gateway:
             if ThreadRegistry.is_virtual_channel(session.channel_type):
                 self._bump_virtual_session(session, title_source or text)
 
-    @staticmethod
-    def _channel_id_for_session(session: SessionRow) -> str:
+    def _channel_id_for_session(self, session: SessionRow) -> str:
         if session.channel_type == ThreadRegistry.CHANNEL_DASHBOARD:
             return WS_CHANNEL_ID
         if session.channel_type == ThreadRegistry.CHANNEL_CLI:
             return CLI_CHANNEL_ID
-        if not session.channel_id:
-            raise ValueError(
-                f"session is IM ({session.channel_type!r}) but has no channel_id bound"
-            )
-        return session.channel_id
+        if ThreadRegistry.is_virtual_channel(session.channel_type):
+            if not session.channel_id:
+                raise ValueError(f"session is {session.channel_type!r} but has no channel_id bound")
+            return session.channel_id
+        channel_id = session.channel_id
+        if channel_id and self.get_channel(channel_id) is not None:
+            return channel_id
+        locale = resolve_user_locale(
+            user_repo=self._repos.user_repo,
+            user_id=session.user_id,
+            channel_type=session.channel_type,
+        )
+        raise ValueError(tr("channel.delivery_unbound", locale))
 
     def _resolve_push_subject(self, session: SessionRow) -> ChannelSubject:
         """Build ChannelSubject from session; IM routing enrichment is in octop-gateway."""

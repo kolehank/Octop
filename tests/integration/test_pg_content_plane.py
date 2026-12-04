@@ -1,6 +1,6 @@
 """Skill-package files and knowledge vectors on a live PostgreSQL.
 
-Uses ``OCTOP_TEST_DATABASE_URL``. Drops only ``public.knowledge_files``,
+Uses ``AGENTBUDDY_TEST_DATABASE_URL``. Drops only ``public.knowledge_files``,
 ``public.knowledge_chunks``, and ``public.skill_package_files`` (plus the
 legacy content schemas). Does not reset the rest of ``public``.
 """
@@ -25,7 +25,7 @@ from tests.support.postgresql import requires_postgresql
 def _database() -> DatabaseConfig:
     from octop.config import _parse_database_url
 
-    parsed = _parse_database_url(os.environ["OCTOP_TEST_DATABASE_URL"])
+    parsed = _parse_database_url(os.environ["AGENTBUDDY_TEST_DATABASE_URL"])
     return DatabaseConfig(
         driver="postgresql",
         host=str(parsed["host"]),
@@ -239,6 +239,12 @@ def test_knowledge_bytes_and_pgvector_search(
     assert hits[0].text == "honey bees"
     assert hits[0].metadata == {"source": "a"}
     assert hits[0].score > 0.9
+
+    index.replace_doc_chunks("doc2", ["stale honey"], [[1.0, 0.0, 0.0]])
+    filtered = index.search([1.0, 0.0, 0.0], k=1, doc_ids={"doc1"})
+    assert [hit.text for hit in filtered] == ["honey bees"]
+    assert index.search([1.0, 0.0, 0.0], k=1, doc_ids=set()) == []
+    index.delete_doc("doc2")
 
     index.delete_doc("doc1")
     assert index.search([1.0, 0.0, 0.0], k=3) == []

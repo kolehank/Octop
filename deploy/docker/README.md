@@ -45,7 +45,7 @@ docker run -d \
   agentbuddy:latest
 ```
 
-Published tags: `ghcr.io/tencentcloud/octop:<version>` and `:latest` are the lite image. `:<version>-full` and `:full` add desktop, OCR, and local embedding. A local build is full unless you pass `--build-arg OCTOP_IMAGE_VARIANT=lite`.
+Published tags: `ghcr.io/tencentcloud/octop:<version>` and `:latest` are the lite image. `:<version>-full` and `:full` add desktop, OCR, and local embedding. A local build is full unless you pass `--build-arg OCTOP_IMAGE_VARIANT=lite`. `docker-compose.cn.yml` and `docker-compose.cluster.yml` pull `:latest`, the lite image. To use local ONNX embeddings or local OCR in the knowledge base, use `:<version>-full` (see [Knowledge-base dependencies](#knowledge-base-dependencies)).
 
 ### Faster downloads (China mirrors)
 
@@ -80,10 +80,16 @@ The runtime image includes Node.js 20 (`node`, `npm`, and `npx`), the same major
 
 ### Knowledge-base dependencies
 
-The image includes the `local-embedding` and `knowledge-ocr` extras alongside
-`browser`. Both dependency installation steps use these extras, so the final
-`uv sync` retains them. The build checks that the embedding and OCR modules can
-be imported; it does not download model weights or enable either feature.
+Only the full image includes the `local-embedding` and `knowledge-ocr` extras:
+the published `:<version>-full` and `:full` tags, and local builds by default.
+The lite image (`:<version>`, `:latest`, or `OCTOP_IMAGE_VARIANT=lite`) installs
+only `browser`, so local ONNX embeddings and local OCR are unavailable there.
+With the lite image, use a remote embedding / OCR model instead.
+
+In the full image, both dependency installation steps use these extras, so the
+final `uv sync` retains them. The build checks that the embedding and OCR
+modules can be imported; it does not download model weights or enable either
+feature.
 
 Dependencies installed from the dashboard into a running container live in its
 writable layer and disappear when that container is recreated. Rebuild or pull

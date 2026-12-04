@@ -17,6 +17,11 @@ from tests.support.app import octop_client
 from tests.support.auth import bootstrap_admin, wizard_token
 
 
+async def _wizard_headers(client, home) -> dict[str, str]:
+    token = await wizard_token(client, home)
+    return {"Authorization": f"Bearer {token}"}
+
+
 def _seed_occupied_sqlite(home, *, relative_path: str = "occupied.db") -> None:
     """Create a sibling SQLite control-plane DB that already has one user."""
     paths = PathLayout(home)
@@ -33,12 +38,27 @@ def _seed_occupied_sqlite(home, *, relative_path: str = "occupied.db") -> None:
 
 
 @pytest.mark.asyncio
+async def test_setup_database_requires_wizard_token(patched_app_client) -> None:
+    """Database probe and bind stay closed until the wizard session exists."""
+    client, _srv, _home = patched_app_client
+    body = {"driver": "sqlite", "sqlite_path": "data/wizard.db"}
+    probed = await client.post("/api/setup/test-database", json=body)
+    assert probed.status_code == 401
+    assert probed.json()["error"]["code"] == "SETUP_TOKEN_INVALID"
+    applied = await client.post("/api/setup/database", json=body)
+    assert applied.status_code == 401
+    assert applied.json()["error"]["code"] == "SETUP_TOKEN_INVALID"
+
+
+@pytest.mark.asyncio
 async def test_setup_database_sqlite_bind(patched_app_client) -> None:
     """Already-bound empty wizard can still swap sqlite path via rebind."""
     client, srv, home = patched_app_client
+    headers = await _wizard_headers(client, home)
     r = await client.post(
         "/api/setup/test-database",
         json={"driver": "sqlite", "sqlite_path": "data/wizard.db"},
+        headers=headers,
     )
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True
@@ -46,6 +66,7 @@ async def test_setup_database_sqlite_bind(patched_app_client) -> None:
     r = await client.post(
         "/api/setup/database",
         json={"driver": "sqlite", "sqlite_path": "data/wizard.db"},
+        headers=headers,
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -71,7 +92,7 @@ async def test_deferred_verify_password_then_bind(tmp_octop_home: Path) -> None:
     """Greenfield: password works with no pool; /setup/database binds once."""
     async with octop_client(tmp_octop_home, bind_database=False) as (client, srv):
         assert srv.database_bound is False
-        assert not (tmp_octop_home / "agentbuddy.db").exists()
+        assert not (tmp_octop_home / "octop.db").exists()
 
         status = await client.get("/api/setup/status")
         assert status.status_code == 200
@@ -101,11 +122,12 @@ async def test_deferred_verify_password_then_bind(tmp_octop_home: Path) -> None:
 
         applied = await client.post(
             "/api/setup/database",
-            json={"driver": "sqlite", "sqlite_path": "agentbuddy.db"},
+            json={"driver": "sqlite", "sqlite_path": "octop.db"},
+            headers={"Authorization": f"Bearer {tok}"},
         )
         assert applied.status_code == 200, applied.text
         assert srv.database_bound is True
-        assert (tmp_octop_home / "agentbuddy.db").is_file()
+        assert (tmp_octop_home / "octop.db").is_file()
 
         status2 = await client.get("/api/setup/status")
         assert status2.json()["database_bound"] is True
@@ -125,10 +147,12 @@ async def test_setup_database_refuses_nonempty_target(patched_app_client) -> Non
     client, srv, home = patched_app_client
     _seed_occupied_sqlite(home)
     before = load_config(home / "config.json")
+    headers = await _wizard_headers(client, home)
 
     probed = await client.post(
         "/api/setup/test-database",
         json={"driver": "sqlite", "sqlite_path": "occupied.db"},
+        headers=headers,
     )
     assert probed.status_code == 200, probed.text
     assert probed.json()["user_count"] == 1
@@ -136,6 +160,7 @@ async def test_setup_database_refuses_nonempty_target(patched_app_client) -> Non
     r = await client.post(
         "/api/setup/database",
         json={"driver": "sqlite", "sqlite_path": "occupied.db", "adopt_existing": True},
+        headers=headers,
     )
     assert r.status_code == 409, r.text
     assert r.json()["error"]["code"] == "DATABASE_NOT_EMPTY"
@@ -159,21 +184,21 @@ async def test_setup_database_refused_after_admin(patched_app_client) -> None:
     await bootstrap_admin(client, home)
     r = await client.post(
         "/api/setup/database",
-        json={"driver": "sqlite", "sqlite_path": "agentbuddy.db"},
+        json={"driver": "sqlite", "sqlite_path": "octop.db"},
     )
     assert r.status_code == 410
 
 
 _ADOPT_DB = "octop_wizard_adopt"
 _DATABASE_ENV = (
-    "OCTOP_DATABASE_URL",
-    "OCTOP_DATABASE_DRIVER",
-    "OCTOP_DATABASE_SQLITE_PATH",
-    "OCTOP_DATABASE_HOST",
-    "OCTOP_DATABASE_PORT",
-    "OCTOP_DATABASE_NAME",
-    "OCTOP_DATABASE_USER",
-    "OCTOP_DATABASE_PASSWORD",
+    "AGENTBUDDY_DATABASE_URL",
+    "AGENTBUDDY_DATABASE_DRIVER",
+    "AGENTBUDDY_DATABASE_SQLITE_PATH",
+    "AGENTBUDDY_DATABASE_HOST",
+    "AGENTBUDDY_DATABASE_PORT",
+    "AGENTBUDDY_DATABASE_NAME",
+    "AGENTBUDDY_DATABASE_USER",
+    "AGENTBUDDY_DATABASE_PASSWORD",
 )
 
 
@@ -215,9 +240,9 @@ def _drop_adopt_database(url: str) -> None:
 @pytest.mark.postgresql
 async def test_setup_postgresql_adopts_existing_users(tmp_octop_home: Path, monkeypatch) -> None:
     """PostgreSQL setup can keep an existing admin after confirmation. SQLite cannot."""
-    url = os.environ.get("OCTOP_TEST_DATABASE_URL")
+    url = os.environ.get("AGENTBUDDY_TEST_DATABASE_URL")
     if not url:
-        pytest.skip("set OCTOP_TEST_DATABASE_URL to run PostgreSQL tests")
+        pytest.skip("set AGENTBUDDY_TEST_DATABASE_URL to run PostgreSQL tests")
     for key in _DATABASE_ENV:
         monkeypatch.delenv(key, raising=False)
 
@@ -253,11 +278,12 @@ async def test_setup_postgresql_adopts_existing_users(tmp_octop_home: Path, monk
             "password": info.get("password") or "",
         }
         async with octop_client(tmp_octop_home) as (client, _srv):
-            probed = await client.post("/api/setup/test-database", json=body)
+            headers = await _wizard_headers(client, tmp_octop_home)
+            probed = await client.post("/api/setup/test-database", json=body, headers=headers)
             assert probed.status_code == 200, probed.text
             assert probed.json()["user_count"] == 1
 
-            refused = await client.post("/api/setup/database", json=body)
+            refused = await client.post("/api/setup/database", json=body, headers=headers)
             assert refused.status_code == 409, refused.text
             assert refused.json()["error"]["code"] == "DATABASE_NOT_EMPTY"
             assert load_config(tmp_octop_home / "config.json").database.is_sqlite
@@ -265,6 +291,7 @@ async def test_setup_postgresql_adopts_existing_users(tmp_octop_home: Path, monk
             adopted = await client.post(
                 "/api/setup/database",
                 json={**body, "adopt_existing": True},
+                headers=headers,
             )
             assert adopted.status_code == 200, adopted.text
             assert adopted.json()["adopted"] is True

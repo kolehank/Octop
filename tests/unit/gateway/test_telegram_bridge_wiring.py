@@ -24,11 +24,18 @@ async def _registered_processor(gw: Gateway, kind: str, config_json: str):
 
 
 @pytest.mark.asyncio
-async def test_telegram_channel_is_wrapped_by_bridge(tmp_path) -> None:
+async def test_telegram_channel_is_disabled(tmp_path) -> None:
+    # White-label: Telegram is a foreign channel kind and disabled in this build.
     gw = _make_gateway(tmp_path)
-    processor = await _registered_processor(gw, "telegram", '{"bot_token":"123:abc"}')
-    assert isinstance(processor, TelegramBridge)
-    assert not isinstance(processor.processor, TelegramBridge)
+    gw._channel_manager = MagicMock()
+    gw._channel_manager.add_channel = AsyncMock()
+    row = _fake_row()
+    row.kind = "telegram"
+    row.config_json = '{"bot_token":"123:abc"}'
+    await gw._register_channel(row)
+    gw._channel_manager.add_channel.assert_not_called()
+    status = gw.get_runtime_status(row.channel_id)
+    assert status is not None and status.reason == "unsupported_kind"
 
 
 @pytest.mark.asyncio

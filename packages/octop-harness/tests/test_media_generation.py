@@ -35,6 +35,7 @@ from octop_harness.media.models import (
     MediaSubmission,
     ProviderTask,
     RemoteArtifact,
+    ThreeDGenerationRequest,
     VideoGenerationRequest,
 )
 from octop_harness.media.providers.dashscope import DashScopeMediaProvider
@@ -44,6 +45,8 @@ from octop_harness.media.registry import create_media_manager, create_media_prov
 
 _PNG = b"\x89PNG\r\n\x1a\nimage-bytes"
 _MP4 = b"\x00\x00\x00\x18ftypmp42video-bytes"
+_GLB = b"glTF\x02\x00\x00\x00glb-bytes"
+_ZIP = b"PK\x03\x04zip-bytes"
 
 
 class _FakeProvider:

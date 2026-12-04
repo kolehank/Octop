@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -20,8 +27,9 @@ import {
   isChatPath,
 } from "./chatHistoryRail";
 import type { MinimalNavPane } from "./layoutModeStorage";
-import MinimalRecordsHost from "./MinimalRecordsHost";
 import SidebarCollapsedIconNav from "./SidebarCollapsedIconNav";
+
+const MinimalRecordsHost = lazy(() => import("./MinimalRecordsHost"));
 import SidebarMinimalPaneToggle from "./SidebarMinimalPaneToggle";
 import { useChatSidebarOpen } from "../pages/Chat/hooks/useChatSidebarState";
 import {
@@ -196,7 +204,7 @@ function NavItemButton({
         style={{
           color: active
             ? "var(--fn-sidebar-item-active-text)"
-            : "var(--fn-text-secondary)",
+            : "var(--fn-sidebar-item-text)",
           fontSize: typeSize(14, isMobile),
           fontWeight: 400,
           paddingRight: showToggle ? 4 : 12,
@@ -209,7 +217,7 @@ function NavItemButton({
             alignItems: "center",
             color: active
               ? "var(--fn-sidebar-item-active-text)"
-              : "var(--fn-text-tertiary)",
+              : "var(--fn-sidebar-item-text)",
           }}
         >
           {item.icon}
@@ -685,7 +693,11 @@ export default function Sidebar({
         className={styles.minimalRecordsPane}
         hidden={isRailCollapsed || minimalPane !== "records"}
       >
-        {!onChatPath ? <MinimalRecordsHost /> : null}
+        {!onChatPath ? (
+          <Suspense fallback={null}>
+            <MinimalRecordsHost />
+          </Suspense>
+        ) : null}
       </div>
     </div>
   );

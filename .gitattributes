@@ -1,3 +1,6 @@
-* text=auto
-.githooks/* text eol=lf
+# Shell scripts run in Linux images and the curl installers.
+# Keep LF on every checkout so a Windows clone with core.autocrlf=true
+# does not build images whose scripts fail with "/bin/sh^M".
 *.sh text eol=lf
+# Git hooks run through sh, including Git for Windows.
+.githooks/* text eol=lf

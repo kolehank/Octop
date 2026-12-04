@@ -183,6 +183,16 @@ def test_format_insufficient_balance_zh() -> None:
     assert "Insufficient Balance" not in text
 
 
+def test_format_tool_call_repeat_zh_names_the_tool() -> None:
+    msg = "[tool_call_repeat]\ntool: search\ncount: 41\nlimit: 40"
+    text = format_stream_error(msg, "zh")
+    assert "search" in text
+    assert "41" in text
+    assert "40" in text
+    assert "运行配置" in text
+    assert "[tool_call_repeat]" not in text
+
+
 def test_format_recursion_limit_zh_guides_to_config() -> None:
     msg = (
         "Recursion limit of 2 reached without hitting a stop condition. "
@@ -208,7 +218,7 @@ def test_format_stream_error_unknown_keeps_actual_cause() -> None:
 def test_format_stream_error_passes_through_send_file_failures() -> None:
     msg = (
         "send_file_to_user: no such file: "
-        "/home/octop/.agentbuddy/agents/CS6ZRF/.octop/generated/expense_stats/x.xlsx"
+        "/home/octop/.octop/agents/CS6ZRF/.octop/generated/expense_stats/x.xlsx"
     )
     assert format_stream_error(msg, "zh") == msg
     assert format_stream_error(FileNotFoundError(msg), "en") == msg
@@ -272,9 +282,22 @@ def test_format_stream_error_empty_exception_still_localized() -> None:
     assert "TimeoutError" in text
 
 
-def test_stream_error_message_accepts_legacy_octop_prefix() -> None:
-    """Persisted rows from a pre-rename build keep the ``octop:`` prefix."""
-    legacy = stream_error_message("octop:stream_errors.rate_limit", "en")
-    current = stream_error_message("agentbuddy:stream_errors.rate_limit", "en")
-    assert legacy == current
-    assert "stream_errors" not in legacy
+def test_classify_and_format_sqlite_corruption() -> None:
+    import sqlite3
+
+    from octop.i18n.domains.stream import DATABASE_CORRUPT
+
+    assert classify_stream_error_message("database disk image is malformed") == DATABASE_CORRUPT
+    assert classify_stream_error_message("file is not a database") == DATABASE_CORRUPT
+
+    zh = format_stream_error(sqlite3.DatabaseError("database disk image is malformed"), "zh")
+    assert "模型调用失败" not in zh
+    assert "SQLite" in zh
+    assert "octop doctor db --fix" in zh
+
+    wrapped = RuntimeError("stream failed")
+    wrapped.__cause__ = sqlite3.DatabaseError("database disk image is malformed")
+    en = format_stream_error(wrapped, "en")
+    assert "model call failed" not in en.lower()
+    assert "SQLite" in en
+    assert "octop doctor db --fix" in en

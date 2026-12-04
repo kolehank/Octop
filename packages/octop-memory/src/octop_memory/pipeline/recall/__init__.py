@@ -25,11 +25,12 @@ import hashlib
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
 from octop_memory.core import Memory
+from octop_memory.domain.raw_search import raw_search_text
 from octop_memory.domain.retention import MANUAL_DOCUMENTS_RECALL_KEY, is_runtime_error
 from octop_memory.pipeline.recall.rerank import RerankCandidate
 from octop_memory.pipeline.recall.suppress import manual_recall_policy
@@ -124,7 +125,7 @@ def _raw_to_snippet(event: RawEvent, *, per_snippet_chars: int) -> RecallSnippet
         source_id=event.id,
         timestamp_iso=event.timestamp.isoformat(),
         role_hint=_role_for_raw(event),
-        text=_truncate(event.content.strip(), per_snippet_chars),
+        text=_truncate(raw_search_text(event.content), per_snippet_chars),
         layer="raw",
     )
 
@@ -212,6 +213,8 @@ def recall_multi_source(
                 if e.id in raw_ids_in_atoms:
                     continue  # already covered by an accepted atom
                 snippet = _raw_to_snippet(e, per_snippet_chars=per_snippet_chars)
+                if not snippet.text:
+                    continue
                 if consumed + len(snippet.text) > total_chars:
                     break
                 consumed += len(snippet.text)
@@ -328,6 +331,7 @@ def recall_for_prompt(
     weights: tuple[float, float, float, float, float] | None = None,
     per_entity_cap: int = 3,
     suppress_threshold: float = 0.85,
+    min_token_coverage: float = 0.0,
     total_budget_tokens: int = 1500,
     total_budget_ms: int = 200,
     cache: object | None = None,
@@ -349,8 +353,8 @@ def recall_for_prompt(
     2. parse query → entity / time / co-reference hints
     3. route → pick sources, resolve co-reference from active stack
     4. push query mentions to active stack (D41a-C)
-    5. gather candidates from each source under per-source timeouts
-       (D43-A clamped to remaining global budget)
+    5. gather candidates from each source under per-source timeouts.
+       Apply the optional coverage floor before deduplication and fallback.
     5b. apply ``raw_policy`` and drop raw from the current session
         (event ``session_id`` / ``thread_id`` intersecting the current
         session scope) so auto-inject does not echo this conversation
@@ -378,6 +382,7 @@ def recall_for_prompt(
             weights=weights,
             per_entity_cap=per_entity_cap,
             suppress_threshold=suppress_threshold,
+            min_token_coverage=min_token_coverage,
             total_budget_tokens=total_budget_tokens,
             total_budget_ms=total_budget_ms,
             cache=cache,
@@ -401,6 +406,7 @@ def _recall_for_prompt_impl(
     weights: tuple[float, float, float, float, float] | None,
     per_entity_cap: int,
     suppress_threshold: float,
+    min_token_coverage: float,
     total_budget_tokens: int,
     total_budget_ms: int,
     cache: object | None,
@@ -431,12 +437,15 @@ def _recall_for_prompt_impl(
     # 1. Cache lookup --------------------------------------------------
     typed_cache: RecallCache | None = cache if isinstance(cache, RecallCache) else None
     manual_policy = memory.get_meta(MANUAL_DOCUMENTS_RECALL_KEY)
+    floor = min_token_coverage if min_token_coverage > 0 else 0.0
     cache_thread = thread_id
     if thread_id is not None:
         cache_revision = json.dumps(
             {
                 "atom_only": atom_only,
                 "raw_policy": raw_policy,
+                "min_token_coverage": floor,
+                "limit": limit,
                 "session_id": session_id or thread_id,
                 "manual_policy": manual_policy,
                 "manual_context": manual_context,
@@ -455,7 +464,12 @@ def _recall_for_prompt_impl(
     # 2-3. Parse + route -----------------------------------------------
     parsed = parse_query(query, now=pin)
     decision = route(memory, parsed, thread_id=thread_id)
-    sources = tuple(s for s in decision.sources if not atom_only or s in {"atom", "vector"})
+    sources = tuple(
+        s
+        for s in decision.sources
+        if (not atom_only or s in {"atom", "vector"}) and (s != "raw" or raw_policy != "never")
+    )
+    parsed = replace(parsed, topic=decision.topic)
 
     if not sources:
         return RecallResult(snippets=[], rendered="")
@@ -481,6 +495,7 @@ def _recall_for_prompt_impl(
         sw=sw,
         entity_anchor_ids=decision.resolved_entity_ids,
         manual_context=manual_context,
+        min_token_coverage=floor,
     )
     candidates = _filter_prompt_raw(
         candidates,

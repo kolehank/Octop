@@ -24,18 +24,18 @@ import { Input, Tabs, Segmented, Tooltip } from "antd";
 import { message } from "@/utils/antdMessage";
 
 import {
+  Cable,
   Cloudy,
-  GraduationCap,
   LayoutGrid,
   List,
   Plus,
   RefreshCw,
   Search,
   Store,
-  Users,
 } from "lucide-react";
 import cx from "classnames";
 import PageShell from "../../layouts/PageShell";
+import BetaBadge from "../../components/BetaBadge";
 import TabLabel from "../../components/TabLabel";
 import StreamSetupGuide from "../../components/StreamSetupGuide/StreamSetupGuide";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -55,6 +55,7 @@ import EditAgentDrawer from "./components/EditAgentDrawer";
 import CreateFromExpertDrawer, {
   type CreateFromTemplateSource,
 } from "./components/CreateFromExpertDrawer";
+import ManagedDrawer from "./components/ManagedDrawer";
 import TeamDrawer from "./components/TeamDrawer";
 import type { TeamRecord } from "../../api/modules/teams";
 import { TeamCard } from "./components/TeamCard";
@@ -75,6 +76,7 @@ type TabKey = "my" | "teams" | "market";
 
 function tabFromQuery(raw: string | null): TabKey | null {
   if (raw === "library" || raw === "market") return "market";
+  if (raw === "managed") return "my";
   if (raw === "my" || raw === "teams") return raw;
   return null;
 }
@@ -315,6 +317,7 @@ export default function ExpertsPage() {
   const [teamDrawer, setTeamDrawer] = useState<
     { mode: "create" } | { mode: "edit"; team: OctopAgent } | null
   >(null);
+  const [managedOpen, setManagedOpen] = useState(false);
 
   const handleEditSaved = useCallback(
     (
@@ -494,6 +497,19 @@ export default function ExpertsPage() {
                   }
                 : undefined
             }
+            moreActions={[
+              {
+                label: (
+                  <span className={styles.titleWithBeta}>
+                    {t("experts.managed.createTitle")}
+                    <BetaBadge />
+                  </span>
+                ),
+                onClick: () => setManagedOpen(true),
+                icon: <Cable size={14} />,
+                type: "default",
+              },
+            ]}
           />
         </div>
       );
@@ -549,6 +565,25 @@ export default function ExpertsPage() {
               </Tooltip>
             ) : null}
             <button
+              className={styles.toolbarBtn}
+              type="button"
+              onClick={() => setManagedOpen(true)}
+            >
+              <Cable size={14} />
+              <span className={styles.titleWithBeta}>
+                {t("experts.managed.createTitle")}
+                <BetaBadge />
+              </span>
+            </button>
+            <button
+              className={styles.toolbarBtn}
+              type="button"
+              onClick={openExpertMarket}
+            >
+              <Store size={14} />
+              {t("experts.addFromMarket")}
+            </button>
+            <button
               className={styles.toolbarBtnPrimary}
               type="button"
               disabled={defaultCreating}
@@ -556,9 +591,6 @@ export default function ExpertsPage() {
             >
               <Plus size={14} />
               {t("experts.newExpert")}
-            </button>
-            <button className={styles.toolbarBtn} onClick={openExpertMarket}>
-              {t("experts.addFromMarket")}
             </button>
           </div>
         </div>
@@ -694,10 +726,11 @@ export default function ExpertsPage() {
             {toolbarSearch}
             {refreshButton}
             <button
-              className={styles.toolbarBtn}
+              className={styles.toolbarBtnPrimary}
               type="button"
               onClick={() => setTeamDrawer({ mode: "create" })}
             >
+              <Plus size={14} />
               {t("experts.teams.create")}
             </button>
           </div>
@@ -787,21 +820,17 @@ export default function ExpertsPage() {
         items={[
           {
             key: "my",
-            label: (
-              <TabLabel icon={GraduationCap}>{t("experts.myExperts")}</TabLabel>
-            ),
+            label: <TabLabel>{t("experts.myExperts")}</TabLabel>,
             children: myExpertsContent,
           },
           {
             key: "teams",
-            label: <TabLabel icon={Users}>{t("experts.myTeams")}</TabLabel>,
+            label: <TabLabel>{t("experts.myTeams")}</TabLabel>,
             children: teamsContent,
           },
           {
             key: "market",
-            label: (
-              <TabLabel icon={Store}>{t("experts.expertMarket")}</TabLabel>
-            ),
+            label: <TabLabel>{t("experts.expertMarket")}</TabLabel>,
             children: marketContent,
           },
         ]}
@@ -820,6 +849,18 @@ export default function ExpertsPage() {
         lang={lang}
         onClose={() => setCreateSource(null)}
         onCreated={handleCreated}
+      />
+
+      <ManagedDrawer
+        open={managedOpen}
+        onClose={() => setManagedOpen(false)}
+        onCreated={(agentId) => {
+          setManagedOpen(false);
+          setActiveTab("my");
+          setNewAgentId(agentId);
+          void refreshAgents({ silent: true, force: true });
+          setTimeout(() => setNewAgentId(null), 1000);
+        }}
       />
 
       <TeamDrawer
@@ -853,6 +894,10 @@ export default function ExpertsPage() {
                     welcome_message:
                       saved.welcome_message ?? item.welcome_message,
                     member_ids: saved.member_ids,
+                    members: saved.members,
+                    is_shared: saved.is_shared,
+                    visibility: saved.visibility,
+                    group_ids: saved.group_ids,
                   }
                 : item,
             ),

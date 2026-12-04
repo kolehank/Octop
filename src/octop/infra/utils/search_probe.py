@@ -25,7 +25,6 @@ ErrorType = Literal[
 
 _TIMEOUT_S = 30.0
 _TEST_QUERY = "octop connectivity probe"
-_KIMI_ENDPOINT = "https://api.moonshot.cn/v1/tools/search_pro"
 _KNOWN: frozenset[str] = frozenset({"tavily", "doubao", "deepseek", "exa", "kimi", "yuanbao"})
 _REQUIRED: dict[str, tuple[str, ...]] = {
     "tavily": ("TAVILY_API_KEY",),
@@ -35,20 +34,41 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "kimi": ("MOONSHOT_API_KEY",),
     "yuanbao": ("TENCENTCLOUD_WSA_APIKEY",),
 }
+_KIMI_REGION_ENDPOINTS: dict[str, str] = {
+    "cn": "https://api.moonshot.cn/v1/tools/search",
+    "intl": "https://api.moonshot.ai/v1/tools/search",
+}
+
+
+def _redact_secrets(message: str, env_vars: Mapping[str, str]) -> str:
+    redacted = message
+    for key in _REQUIRED.get("google", ()) + (
+        "TAVILY_API_KEY",
+        "BRAVE_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "TENCENTCLOUD_WSA_APIKEY",
+    ):
+        secret = str(env_vars.get(key, "")).strip()
+        if secret:
+            redacted = redacted.replace(secret, "[REDACTED]")
+    return redacted
 
 
 async def probe_search_provider(
     provider_id: str,
     env_vars: Mapping[str, str],
+    *,
+    settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run a one-shot search against ``provider_id`` using ``env_vars``.
+    """Run a one-shot search against ``provider_id`` using ``env_vars`` and ``settings``.
 
     Returns a dict matching the dashboard ``TestSearchResponse`` shape.
     """
     started = time.perf_counter()
     try:
         outcome = await asyncio.wait_for(
-            _probe(provider_id, env_vars),
+            _probe(provider_id, env_vars, settings=settings),
             timeout=_TIMEOUT_S,
         )
     except TimeoutError:
@@ -58,7 +78,11 @@ async def probe_search_provider(
             "error_type": "timeout",
         }
     except Exception as exc:  # noqa: BLE001 — surface as probe failure
-        outcome = {"success": False, "error": str(exc), "error_type": "unknown"}
+        outcome = {
+            "success": False,
+            "error": _redact_secrets(str(exc), env_vars),
+            "error_type": "unknown",
+        }
 
     return {
         "provider_id": provider_id,
@@ -67,7 +91,12 @@ async def probe_search_provider(
     }
 
 
-async def _probe(provider_id: str, env_vars: Mapping[str, str]) -> dict[str, Any]:
+async def _probe(
+    provider_id: str,
+    env_vars: Mapping[str, str],
+    *,
+    settings: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if provider_id not in _KNOWN:
         return {
             "success": False,
@@ -83,6 +112,21 @@ async def _probe(provider_id: str, env_vars: Mapping[str, str]) -> dict[str, Any
             "error_type": "invalid_config",
         }
 
+    kimi_endpoint = _KIMI_REGION_ENDPOINTS["cn"]
+    if provider_id == "kimi":
+        raw_region_val = settings.get("region") if settings is not None else None
+        raw_region = (
+            str(raw_region_val).strip().lower() if raw_region_val is not None else ""
+        ) or "cn"
+        resolved = _KIMI_REGION_ENDPOINTS.get(raw_region)
+        if resolved is None:
+            return {
+                "success": False,
+                "error": f"invalid Kimi search region: {raw_region!r} (expected 'cn' or 'intl')",
+                "error_type": "invalid_config",
+            }
+        kimi_endpoint = resolved
+
     creds = {k: str(env_vars[k]).strip() for k in _REQUIRED[provider_id]}
     async with httpx.AsyncClient(timeout=_TIMEOUT_S) as client:
         if provider_id == "tavily":
@@ -94,7 +138,7 @@ async def _probe(provider_id: str, env_vars: Mapping[str, str]) -> dict[str, Any
         if provider_id == "deepseek":
             return await _deepseek(client, creds["DEEPSEEK_API_KEY"])
         if provider_id == "kimi":
-            return await _kimi(client, creds["MOONSHOT_API_KEY"])
+            return await _kimi(client, creds["MOONSHOT_API_KEY"], kimi_endpoint)
         return await _yuanbao(client, creds["TENCENTCLOUD_WSA_APIKEY"])
 
 
@@ -148,25 +192,20 @@ async def _exa(client: httpx.AsyncClient, api_key: str) -> dict[str, Any]:
     return _from_response(response, provider="Exa", results_key="results")
 
 
-async def _kimi(client: httpx.AsyncClient, api_key: str) -> dict[str, Any]:
+async def _kimi(client: httpx.AsyncClient, api_key: str, endpoint: str) -> dict[str, Any]:
     response = await client.post(
-        _KIMI_ENDPOINT,
-        headers={"Authorization": f"Bearer {api_key}"},
-        json={"text_query": _TEST_QUERY, "limit": 1, "timeout_seconds": 20},
+        endpoint,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "text_query": _TEST_QUERY,
+            "limit": 1,
+            "include_content": False,
+        },
     )
-    fail = _http_failure(response)
-    if fail is not None:
-        return fail
-    try:
-        results = response.json().get("search_results")
-    except ValueError:
-        return {"success": False, "error": "invalid JSON response", "error_type": "unknown"}
-    count = len(results) if isinstance(results, list) else 0
-    return {
-        "success": True,
-        "result_count": count,
-        "message": "Kimi search test successful",
-    }
+    return _from_response(response, provider="Kimi", results_key="search_results")
 
 
 def _from_response(

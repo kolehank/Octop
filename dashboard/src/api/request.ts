@@ -1,3 +1,8 @@
+import {
+  ApiResponseError,
+  readErrorBody,
+  responseError,
+} from "./responseError";
 import { getApiUrl } from "./config";
 import {
   isLocalDesktopUser,
@@ -16,12 +21,12 @@ const AUTH_REMEMBER_PREF_KEY = "auth_remember_pref";
  * React tree calls ``preventDefault()`` to route to /login itself, which keeps
  * the SPA alive instead of tearing the document down mid-render.
  */
-export const UNAUTHORIZED_EVENT = "agentbuddy:unauthorized";
+export const UNAUTHORIZED_EVENT = "octop:unauthorized";
 /** Fired when an agent-scoped API request is forbidden. */
-export const FORBIDDEN_EVENT = "agentbuddy:forbidden";
+export const FORBIDDEN_EVENT = "octop:forbidden";
 
 /** Response header used by the server for JWT sliding renewal. */
-export const ACCESS_TOKEN_RESPONSE_HEADER = "X-Agentbuddy-Access-Token";
+export const ACCESS_TOKEN_RESPONSE_HEADER = "X-Octop-Access-Token";
 
 /** Quiet error thrown when setup lockdown blocks a non-wizard API call. */
 export class SetupRequiredError extends Error {
@@ -101,7 +106,7 @@ export function clearAuthToken() {
   localStorage.removeItem(AUTH_TOKEN_KEY);
   sessionStorage.removeItem(AUTH_TOKEN_KEY);
   sessionStorage.removeItem(AUTH_REMEMBER_PREF_KEY);
-  localStorage.removeItem("agentbuddy:active-agent");
+  localStorage.removeItem("octop:active-agent");
   setActiveAgentId(null);
 }
 
@@ -115,6 +120,16 @@ export function applyRenewedAccessToken(response: Response): void {
 
 let _redirectingToSetup = false;
 
+/** Login, setup, invites, and read-only share links stay outside the app shell. */
+function isGuestShellPath(path: string): boolean {
+  return (
+    path.startsWith("/setup") ||
+    path.startsWith("/login") ||
+    path.startsWith("/invite") ||
+    /(?:^|\/)share\/[^/]+/.test(path)
+  );
+}
+
 /**
  * Hard-redirect once when the backend reports the wizard isn't done.
  * The flag prevents N parallel API calls from each issuing a navigate.
@@ -124,12 +139,7 @@ function handleSetupRequired(): void {
   if (_redirectingToSetup) return;
   // Already on a public bootstrap route — a 503 from a background prefetch
   // must not reload the page or we loop forever.
-  const path = window.location.pathname;
-  if (
-    path.startsWith("/setup") ||
-    path.startsWith("/login") ||
-    path.startsWith("/invite")
-  ) {
+  if (isGuestShellPath(window.location.pathname)) {
     return;
   }
   _redirectingToSetup = true;
@@ -168,7 +178,7 @@ async function check503ForSetupRequired(
   if (response.status !== 503) return false;
   let body: unknown = null;
   try {
-    body = await response.clone().json();
+    body = await readErrorBody(response);
   } catch {
     /* not JSON — fall through to the standard error path. */
     return false;
@@ -194,7 +204,7 @@ async function check503ForSetupRequired(
  * module scope so plain functions like ``request()`` can read it without
  * threading a context through every call site.
  *
- * The value is ALSO mirrored to ``localStorage["agentbuddy:active-agent"]`` by
+ * The value is ALSO mirrored to ``localStorage["octop:active-agent"]`` by
  * the provider — but the source of truth at request time is this variable
  * so reactions stay synchronous.
  */
@@ -211,7 +221,7 @@ export function getActiveAgentId(): string | null {
 }
 
 /**
- * Optional ``X-Agentbuddy-Agent-Id`` for caller-opted header tunnels (composer
+ * Optional ``X-Octop-Agent-Id`` for caller-opted header tunnels (composer
  * GETs, connector lists). Do not auto-attach these on settings pages.
  */
 export function bridgeAgentHeaders(
@@ -219,13 +229,13 @@ export function bridgeAgentHeaders(
 ): Record<string, string> | undefined {
   const id = (agentId ?? "").trim();
   if (!id) return undefined;
-  return { "X-Agentbuddy-Agent-Id": id };
+  return { "X-Octop-Agent-Id": id };
 }
 
 /**
  * Decide whether a request path is "agent-scoped" — i.e. talking to a
  * concrete agent's resource — and therefore should carry the
- * ``X-Agentbuddy-Agent-Id`` header. Health, admin, auth, setup, providers, and
+ * ``X-Octop-Agent-Id`` header. Health, admin, auth, setup, providers, and
  * personas don't need it.
  *
  * Composer / knowledge / browser host GETs are NOT auto-scoped: those
@@ -276,9 +286,9 @@ function buildHeaders(path: string, extra?: HeadersInit): HeadersInit {
   if (
     activeAgentId &&
     isAgentScopedPath(path) &&
-    !headers["X-Agentbuddy-Agent-Id"]
+    !headers["X-Octop-Agent-Id"]
   ) {
-    headers["X-Agentbuddy-Agent-Id"] = activeAgentId;
+    headers["X-Octop-Agent-Id"] = activeAgentId;
   }
 
   return headers;
@@ -298,17 +308,21 @@ function buildAuthHeaders(path: string): Record<string, string> {
   if (
     activeAgentId &&
     isAgentScopedPath(path) &&
-    !headers["X-Agentbuddy-Agent-Id"]
+    !headers["X-Octop-Agent-Id"]
   ) {
-    headers["X-Agentbuddy-Agent-Id"] = activeAgentId;
+    headers["X-Octop-Agent-Id"] = activeAgentId;
   }
   return headers;
 }
 
 let _redirectingToLogin = false;
 
-/** 401 codes that mean this agentbuddy session is no longer valid. */
-const SESSION_UNAUTHORIZED_CODES = new Set(["AUTH_FAILED", "TOKEN_EXPIRED"]);
+/** 401 codes that mean this Octop session is no longer valid. */
+const SESSION_UNAUTHORIZED_CODES = new Set([
+  "AUTH_FAILED",
+  "MISSING_CREDENTIALS",
+  "TOKEN_EXPIRED",
+]);
 
 /**
  * Send the user to the login screen exactly once, no matter how many parallel
@@ -316,13 +330,7 @@ const SESSION_UNAUTHORIZED_CODES = new Set(["AUTH_FAILED", "TOKEN_EXPIRED"]);
  */
 function handleUnauthorized(): void {
   if (_redirectingToLogin) return;
-  const path = window.location.pathname;
-  if (
-    path.startsWith("/setup") ||
-    path.startsWith("/login") ||
-    path.startsWith("/invite")
-  )
-    return;
+  if (isGuestShellPath(window.location.pathname)) return;
   _redirectingToLogin = true;
 
   const takenOver = !window.dispatchEvent(
@@ -371,7 +379,7 @@ async function throwIfUnauthorized(
   let message = "Unauthorized";
   if (path.startsWith("/setup/")) {
     try {
-      const body = (await response.clone().json()) as {
+      const body = (await readErrorBody(response)) as {
         error?: { message?: string };
       };
       if (body?.error?.message) {
@@ -455,12 +463,7 @@ export async function request<T = unknown>(
         new CustomEvent(FORBIDDEN_EVENT, { detail: { path } }),
       );
     }
-    const text = await response.text().catch(() => "");
-    throw new Error(
-      `Request failed: ${response.status} ${response.statusText}${
-        text ? ` - ${text}` : ""
-      }`,
-    );
+    throw await responseError(response);
   }
 
   if (response.status === 204) {
@@ -504,12 +507,7 @@ export async function requestBlob(
   applyRenewedAccessToken(response);
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(
-      `Request failed: ${response.status} ${response.statusText}${
-        text ? ` - ${text}` : ""
-      }`,
-    );
+    throw await responseError(response);
   }
 
   const total = Number(response.headers.get("content-length")) || 0;
@@ -530,6 +528,38 @@ export async function requestBlob(
   }
 
   return response.blob();
+}
+
+/**
+ * Authenticated GET returning both the response Blob and response Headers
+ * (e.g. for reading export truncation metadata headers).
+ */
+export async function requestBlobWithHeaders(
+  path: string,
+  options: RequestInit = {},
+): Promise<{ blob: Blob; headers: Headers }> {
+  assertNotSetupLocked(path);
+
+  const url = getApiUrl(path);
+  const headers = buildAuthHeaders(path);
+  const response = await fetch(url, {
+    ...options,
+    headers: { ...headers, ...(options.headers as Record<string, string>) },
+  });
+
+  if (await check503ForSetupRequired(path, response)) {
+    throw new SetupRequiredError();
+  }
+
+  await throwIfUnauthorized(path, response);
+  applyRenewedAccessToken(response);
+
+  if (!response.ok) {
+    throw await responseError(response);
+  }
+
+  const blob = await response.blob();
+  return { blob, headers: response.headers };
 }
 
 /**
@@ -557,12 +587,7 @@ export async function probeAuthResource(
   applyRenewedAccessToken(response);
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(
-      `Request failed: ${response.status} ${response.statusText}${
-        text ? ` - ${text}` : ""
-      }`,
-    );
+    throw await responseError(response);
   }
 
   try {
@@ -597,12 +622,7 @@ export async function requestStream(
   applyRenewedAccessToken(response);
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(
-      `Request failed: ${response.status} ${response.statusText}${
-        text ? ` - ${text}` : ""
-      }`,
-    );
+    throw await responseError(response);
   }
 
   if (!response.body) {
@@ -674,11 +694,29 @@ export async function requestUpload<T = unknown>(
       );
     }
 
+    xhr.onprogress = (event) => {
+      if (xhr.status >= 400 && event.loaded > 16 * 1024) {
+        const requestId =
+          xhr.getResponseHeader("x-request-id") ??
+          xhr.getResponseHeader("x-octop-request-id");
+        reject(new ApiResponseError(xhr.status, null, requestId));
+        xhr.abort();
+      }
+    };
+
     xhr.onload = () => {
       void (async () => {
         const status = xhr.status;
         const responseText = xhr.responseText;
         const responseHeaders = new Headers();
+        for (const key of [
+          "content-type",
+          "x-request-id",
+          "x-octop-request-id",
+        ]) {
+          const value = xhr.getResponseHeader(key);
+          if (value) responseHeaders.set(key, value);
+        }
         const renewed = xhr.getResponseHeader(ACCESS_TOKEN_RESPONSE_HEADER);
         if (renewed) {
           responseHeaders.set(ACCESS_TOKEN_RESPONSE_HEADER, renewed);
@@ -703,14 +741,7 @@ export async function requestUpload<T = unknown>(
         applyRenewedAccessToken(response);
 
         if (!response.ok) {
-          // Same shape as request() so parseApiError() can read the error envelope.
-          reject(
-            new Error(
-              `Upload failed: ${status}${
-                responseText ? ` - ${responseText}` : ""
-              }`,
-            ),
-          );
+          reject(await responseError(response));
           return;
         }
 
