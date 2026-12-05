@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-05
+
+### 同步
+- 上游 1.0.3b6-b9 全部能力(221 提交):Token 四视图用量统计、脚本 cron、受限邀请链接、LDAP 管理 UI、Git review 面板、office-documents 内置技能、octop.extensions 扩展点等
+- harness 1.0.14 / memory 1.0.8 / gateway 1.0.6 / browser 1.0.1
+- 数据库迁移 026(邀请码兑换)+027(用量日志保留)
+
+### 白标
+- 剔除腾讯系(CLS/TokenHub/CubeSandbox/云主机/fnos/helm-publish)与国外通道(slack/whatsapp/telegram/discord 禁用)
+- 记忆终端接入隐藏 UI 入口(方案 A),共享记忆后端保留
+
+### 修复
+- offline 离线包:vite 构建内存上限 2048→4096(exit 134 OOM);wheel 同包双版本去重
+- 移除 cubesandbox 残留引用(manager/adapter/resolver/Dockerfile)
+
 ## [1.1.2] - 2026-11-04
 
 ### 修复
