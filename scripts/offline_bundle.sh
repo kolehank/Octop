@@ -136,10 +136,10 @@ fi
 
 # ---- 0.5) 前端构建 + 5 个主包 wheel(变体无关,只做一次) ----------------------
 echo "[offline_bundle] Building dashboard frontend..."
-(cd dashboard && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=2048" npm run build)
+(cd dashboard && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=4096" npm run build)
 
 echo "[offline_bundle] Building bigscreen frontend..."
-(cd bigscreen && npm ci && NODE_ENV=production npm run build)
+(cd bigscreen && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=4096" npm run build)
 
 echo "[offline_bundle] Building 5 wheels (octop + harness/gateway/memory/browser)..."
 WHEEL_CACHE="$REPO_ROOT/.offline-wheels"
