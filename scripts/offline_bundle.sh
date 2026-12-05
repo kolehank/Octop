@@ -457,6 +457,59 @@ print(" ".join(missing))
     fi
     rm -f "$out_dir/.dropped.txt"
 
+    # ---- 去重:多轮下载会把同一包不同版本都落盘(如 omegaconf 2.3.1+2.4.0),
+    # pip install --no-index 遇到同包双版本会 ResolutionImpossible。保留最新版,
+    # 旧版 wheel 删除(SHA256SUMS 在打包后才生成,不影响)。
+    echo "[offline_bundle] [$variant] dedup same-name wheels..."
+    "$PY312/bin/python" -m pip install -q packaging 2>/dev/null || true
+    "$PY312/bin/python" - "$out_dir" <<'DEDUP'
+import glob, re, sys, os, subprocess
+
+# packaging 可能缺失(offline runner 最小环境):用 pip 自带的 vendored 版本。
+try:
+    from packaging.version import Version, InvalidVersion
+except ImportError:
+    # fallback: 简单的整数点分比较(覆盖多数 wheel 版本)
+    import functools
+    def _parse(s: str):
+        parts = []
+        for seg in re.split(r"[.+-]", s):
+            if seg.isdigit():
+                parts.append((int(seg), 0))
+            else:
+                parts.append((0, 1))
+        return parts
+    def Version(s):
+        return _parse(s)
+    def InvalidVersion(s):
+        return None
+
+out = sys.argv[1]
+by_name: dict[str, list[tuple[object, str]]] = {}
+for whl in glob.glob(os.path.join(out, "*.whl")):
+    stem = os.path.basename(whl)[:-4]
+    parts = stem.split("-")
+    if len(parts) < 2:
+        continue
+    name = parts[0].lower().replace("_", "-")
+    try:
+        ver = Version(parts[1])
+    except Exception:
+        ver = Version("0")
+        err = None
+    by_name.setdefault(name, []).append((ver, whl))
+removed = 0
+for name, items in by_name.items():
+    if len(items) < 2:
+        continue
+    items.sort(key=lambda t: t[0])
+    for _, whl in items[:-1]:
+        os.remove(whl)
+        removed += 1
+if removed:
+    print(f"[offline_bundle] removed {removed} duplicate wheel(s)")
+DEDUP
+
     # ---- 打包 + 校验和 --------------------------------------------------------
     echo "[offline_bundle] [$variant] Packing + checksums..."
     local total
