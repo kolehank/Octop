@@ -457,6 +457,34 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 - Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
 - Human detail: `CONTRIBUTING.md`. Agent publish flow: `.cursor/skills/publish`.
 
+**正式发版全流程（v1.2.1 实测，勿在 oss 上打“验证 tag”）**
+
+> 本 fork 的发布产物线是 `oss → release/* → main → tag v* → workflows → sync`，不是 `oss` 直接打 tag。
+> 只有在 main 上的 tag 才是生产 tag（`auto-tag-on-release.yml` 也只认 release/* 合入 main）。
+
+```bash
+# ① 基于 oss（不是 develop）切 release 分支，先对齐 main 未回流的发布修复
+git switch oss && git checkout -b release/x.y.z
+git merge origin/main --no-ff -m "merge: align with main"   # 版本号取 ours(新)、CHANGELOG 两边都留
+# ② 补 CHANGELOG 条目，版本号 pyproject/__init__ 已是 x.y.z
+# ③ 开 PR → main：gh pr create --repo kolehank/Octop --base main --head release/x.y.z
+#    等待 CI 全绿（ci.yml 只认 pull_request；前端失败别直接 push 大改，先本地复现）
+gh pr merge <n> --repo kolehank/Octop --merge   # merge commit（不能 squash）
+# ④ 在 main tip 打 tag（auto-tag 在本 fork 是 pull_request_target + fork 限制会 startup_failure，
+#    不要等它；直接手动打）：
+git fetch origin main && git tag -a v$VER origin/main -m "v$VER — …" && git push origin v$VER
+# ⑤ tag 触发 4 个 workflow：Release / Docker Publish / Offline Wheel Bundle / Octop Desktop Package
+#    完成后 release.yml 自动 dispatch sync-main-to-develop（main → kolehank develop）
+# ⑥ 修复回流：release/x.y.z 合并后相对 oss 的增量（request.ts/测试修复/codeql 等）
+#    要 merge 回 oss（oss → develop 再走第 4 节第 ③ 步）——否则下次同步会丢
+```
+
+- **验证性 tag 会污染发布线**：不要在 `oss` 直接打 v* tag“跑一下看看”——它会建出指向非 main 的 Release，
+  且后续正式流程得删 tag/删 Release 重来。要验证 CI 用 PR（`gh pr create --base main --head oss`，不合并）。
+- **fork 的 GitHub Actions 需手工开启**：Settings → Actions → General → Allow；不开时 push tag 不触发任何 workflow。
+- **合并 release 到 main 前先在 release 分支 `git merge origin/main`**：main 可能带着上次发布后 oss 没回流的修复（如 office UTF-8），
+  不先对齐会让 PR 冲突或丢修复。
+
 ## 11. Communication
 
 - Default to **Chinese** when talking to the user; cite code with `` `path:line` ``.
