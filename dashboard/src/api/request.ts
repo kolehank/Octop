@@ -26,7 +26,7 @@ export const UNAUTHORIZED_EVENT = "octop:unauthorized";
 export const FORBIDDEN_EVENT = "octop:forbidden";
 
 /** Response header used by the server for JWT sliding renewal. */
-export const ACCESS_TOKEN_RESPONSE_HEADER = "X-Octop-Access-Token";
+export const ACCESS_TOKEN_RESPONSE_HEADER = "X-Agentbuddy-Access-Token";
 
 /** Quiet error thrown when setup lockdown blocks a non-wizard API call. */
 export class SetupRequiredError extends Error {
