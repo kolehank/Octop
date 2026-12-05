@@ -2,11 +2,11 @@
 
 [English](integrations.md) · **中文**
 
-本页维护外部 Agent 的接入方式、宿主适配和验证约定；当前已有 OpenClaw、Hermes 实现。
+本页维护外部 Agent 的接入方式、宿主适配和验证约定；当前已有 OpenClaw、Hermes，以及编码终端客户端安装器。
 核心 API 与开发流程见
 [README](../README_CN.md) 和 [CONTRIBUTING](../CONTRIBUTING.md)，全部文档见 [文档导航](README.md)。
 
-按场景阅读：[Python 宿主](#python-宿主) · [JSON-RPC bridge](#json-rpc-bridge) · [OpenClaw](#openclaw) · [Hermes](#hermes) · [排错](#共同验证与排错) · [旧安装迁移](#更名与已有安装迁移)。
+按场景阅读：[Python 宿主](#python-宿主) · [JSON-RPC bridge](#json-rpc-bridge) · [终端客户端](#终端客户端) · [OpenClaw](#openclaw) · [Hermes](#hermes) · [排错](#共同验证与排错) · [旧安装迁移](#更名与已有安装迁移)。
 
 ## 接入方式与边界
 
@@ -85,6 +85,46 @@ stdin/stdout 每行一个 JSON 对象，日志写 stderr。例如依次发送：
 Python 要求 3.12+，SQLite 需要 FTS5。宿主兼容要求以
 [OpenClaw manifest](../plugins/openclaw/octopmemory/package.json) 和 Hermes provider contract 为准；
 Hermes 适配要求具备 `MemoryProvider` 接口的 v0.10.0+。安装说明不代表所有后续宿主版本均已验收。
+
+## 终端客户端
+
+`plugins/harness` 为 Claude Code、Codex、Cursor、Kiro、DSH 安装召回与上报 hook。分发包名是 `octop-memory-harness`。每个终端安装使用自己的空间 token 调用记忆 MCP，不打开本地记忆库，也不把凭据写进仓库。
+
+一行安装命令使用已发布的 `main` 分支。发布前可以用本地 checkout 验证安装器的改动。
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TencentCloud/octop-memory/main/plugins/harness/install.sh \
+  | sh -s -- --url https://<memory-host>/mcp/ --token "$OCTOP_TOKEN"
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/TencentCloud/octop-memory/main/plugins/harness/install.ps1 -OutFile install.ps1
+.\install.ps1 -Url https://<memory-host>/mcp/ -Token $env:OCTOP_TOKEN
+```
+
+脚本依次尝试 `uvx`、`pipx`、临时虚拟环境。也可以 `pip install octop-memory-harness`（源码树里是 `pip install ./plugins/harness`），再执行 `octop-memory-harness install --url ... --token ...`。
+
+- 每枚 token 对应一个接入端，例如 `--terminals codex`。同一空间接入另一个终端时，另行签发 token。
+- `--project <dir>` 只注册一个仓库。hook 脚本和含 token 的文件仍留在用户目录。
+- `octop-memory-harness uninstall` 卸掉本安装器写入的注册和文件。
+
+Stop hook 把新增的 transcript 字节交给本地解析器，再调用 `memory_capture(events=...)`。服务端不解析 transcript。字节游标只在上报成功后前进。DSH 加载原生插件 `dsh-octop-memory`（`dsh.engines.dsh` 至少 `0.2.0`），不走 hook 桥接。
+
+Codex 安装器还会通过 Streamable HTTP MCP 开放 `memory_get` 和 `memory_save`。自动召回的结果含有可交给 `memory_get` 的 `path`。HTTP 请求头由本机辅助命令从 hook 配置读取 token。使用只读凭据时设置 `OCTOP_CODEX_READ_ONLY=1`，仅开放 `memory_get` 并停用会话上报。安装后在设置中重启 MCP 连接，用 `/mcp` 确认工具，并在设置或 CLI 的 `/hooks` 中审核钩子。
+
+使用读写 Token 时，安装前可设置 `OCTOP_CODEX_EXTRACTION=codex`。Stop 上报本轮原文后，如果有可引用的用户消息，就让当前 Codex 对话模型续跑一轮，消耗 Codex 模型额度。每轮可以跳过或一次通过 `memory_propose(facts=[...])` 提交 1–3 条有原话依据的事实。每条正文只写一个可独立更新的事实、偏好或决定，另附对应用户消息的 ID 和原文短引。用户明确要求长期保存时仍可用 `memory_save`。设置 `OCTOP_CODEX_EXTRACTION=server` 并重新安装可恢复服务端提取。安装器和服务端都需要支持候选提议。
+
+Codex 自提取会先调用 `memory_codex_related`；Octop 代提取从同一服务读取规则和相关记录。模型逐句判断意图与适用期限，只提交长期事实、偏好或要求。临时指令和纯提问跳过。重复陈述会给同一条记忆追加原话证据。明确改口会替换已确认的旧版，并保留历史；不确定的变更进入待审核。
+
+要让外部 Codex 使用 Octop 模型，在「共享记忆」为该读写 Token 选择模型，并执行生成的接入提示词。安装时设置 `OCTOP_CODEX_EXTRACTION=octop` 和 `OCTOP_CODEX_REVIEW_URL`（HTTPS 或本机回环地址）。Stop 在后台提交证据 ID，Octop 用所选模型复核该 Token 对应的用户原文，按事实拆成最多三条并按上述规则处理，每条分别保存正文和原文证据。模型服务商密钥保存在 Octop。
+
+记忆概览显示最近一轮 Codex 复核的进度，包括原文已上报、复核续轮结束时未收到候选，以及实际提交的候选数量。旧版 hook 上报的原文和候选也能显示。确认一轮结束且没有候选，需要新版 hook 的完成回执。服务端提取保留独立的时间和结果。
+
+各终端目录、`config.json` 形状，以及可以整页交给助手的说明，见 [plugins/harness/README.md](../plugins/harness/README.md) 和 [AI-SETUP.md](../plugins/harness/AI-SETUP.md)。
 
 ## OpenClaw
 
@@ -259,11 +299,30 @@ hermes octopmemory search "Python" -n 5 --corpus all
 即使 memory backend 为 PG，该文件索引仍是独立 SQLite；索引命中不代表已完成手动文档语义审核。
 迁移使用核心 CLI 的 `portable list-sources / pack / adopt / doctor`；导出的 `.hmpkg` 含记忆数据，不提交到仓库。
 
+## 升级原始记忆搜索索引
+
+宿主升级时，使用新版 CLI 和宿主实际使用的数据库配置，在恢复写入前执行对应命令。
+
+```bash
+octop-memory --backend sqlite --db "$MEMORY_DB" --namespace "$AGENT_NAMESPACE" db upgrade-index
+octop-memory --backend postgres --dsn "$MEMORY_DSN" db upgrade-index
+```
+
+SQLite 按文件和命名空间各执行一次，重建期间占用整库文件的写锁。升级前先停止旧版本的 SQLite 写入进程，
+升级后用新版库重新启动，因为新触发器依赖新版库注册的 SQL 函数。
+PostgreSQL 每个数据库执行一次，所有命名空间共用。建索引期间，写入原始事件表的操作会等待。
+失败会回滚，可以重跑。成功后再次执行返回 `already_current`。
+
+新库自带当前版本的空索引。旧库漏迁仍可正常记录对话、自动召回长期记忆和按路径读取原文。
+显式 `memory_search` 会返回其他来源的可用结果，并在 `warning` 中提示升级命令。没有命中时，`empty_reason` 也会提示升级。
+升级一旦提交，下次搜索就能查到历史配文和漏迁期间新写入的文字。
+
 ## 修改适配器
 
 共用业务逻辑放 `application/`；宿主层只转换 hook/tool contract。现有 OpenClaw/Hermes 适配暴露
 `memory_search(query, maxResults?, minScore?, corpus?)` 与 `memory_get(path, from?, lines?, corpus?)`。
 搜索结果含 `hits[]`，路径读取返回 `path/excerpt`；corpus 和字段以实际工具 schema 为准。
+原始事件用文字配文检索和排序，过滤序列化图片块和独占一行的图片占位语。通过 Memory 读取原始虚拟路径仍可取得原始证据。
 
 Hermes 的 `initialize` 必须接受 `hermes_home`；provider 方法和 manifest 事件 hook 是两类接口，不能混放。
 `sync_turn` 负责后台 capture，`prefetch` 同步召回，`queue_prefetch` 当前是 no-op；
@@ -308,12 +367,17 @@ bridge 为 `octopmemory-bridge`，OpenClaw/Hermes 插件 ID 为 `octopmemory`。
 - SQLite 数据库结构、namespace、`hm_*` 内部表、`harness-checkpoint-v1` 编码和 `.hmpkg`
   文件格式保持不变。可以通过显式 `db_path` 继续读取原数据库，也可以停机后备份并迁移整个数据目录；
   不要只复制仍在写入的 `.sqlite` 文件而遗漏 WAL。Chroma 的目录也需迁移或显式指定。
-- PostgreSQL 新共享 schema 为 `octop_memory`。使用旧数据库时保持原 DSN，在备份、停机并确认
-  新 schema 尚不存在后，由数据库所有者核实旧 schema 的实际名称，再执行
-  `ALTER SCHEMA "<actual_previous_schema>" RENAME TO octop_memory;`（先替换占位符）。
-  已存在两个 schema 时不要覆盖，需要单独核对并合并数据。默认 DSN 数据库名也改为 `octop_memory`；
-  数据库本身不要求改名，可通过 `OCTOP_MEMORY_DSN` 显式配置原数据库。
+- PostgreSQL 新共享 schema 为 `octop_memory`，0.9.6 至 0.9.11 使用的是 `harness_memory`。保持原 DSN，
+  不要手动改 schema 名；先停掉所有 0.9.x 写入方，再升级。打开某个 namespace 时，如果它在 `octop_memory`
+  里还没有数据，会自动复制它的旧数据和 `{ns}:` 开头的 meta 键；`harness_memory` 本身不做任何改动。
+  已有新数据的 namespace 不会自动合并：`Memory.legacy_schema_status()` 会报告它，
+  `Memory.merge_legacy_schema()` 默认只预览，确认后合并，键已存在的行跳过，同名实体或主题分支可能出现两份。
+  这两个方法要在宿主已经打开的 `Memory` 上调用，因为新建实例本身就可能触发自动复制。清空某个 namespace
+  也会永久放弃它的旧数据（这个决定记在 `octop_memory.meta` 里，整个删掉 `octop_memory` schema 会把它一起删掉）。状态里的
+  `legacy_grew` 是复制之后旧数据每张表的净增长，表示仍有 0.9.x 写入方在写旧 schema，这些行不会被合并。
+  默认 DSN 数据库名也改为 `octop_memory`；数据库本身不要求改名，可通过 `OCTOP_MEMORY_DSN` 显式配置原数据库。
 - portable 的 Agent 默认扫描路径为 `~/.octop/agents/*/memory.sqlite` 和
   `~/.octop-harness/*/memory.sqlite`。旧目录不再自动扫描；可迁移到新位置，或在 Python
   `list_sources(extra_paths=[("agent", "/path/to/previous/*/memory.sqlite")])` 中显式补充扫描路径。
-- 新默认路径/schema 不会自动发现旧位置；安装新包不会自动搬移数据库，已有安装应先完成迁移再启动。
+- 新的默认值不会自动发现旧的 SQLite 路径、Chroma 目录和配置，安装新包也不会搬移任何文件，已有安装应先完成这些迁移再启动。
+  PG schema 是例外，见上文：打开 namespace 时会按 namespace 自动复制。

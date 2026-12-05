@@ -102,7 +102,7 @@ def fetch_json(url: str, *, limit: int) -> Any:
 def fetch_bytes(url: str, *, limit: int) -> bytes:
     request = Request(
         url,
-        headers={"Accept": "application/json", "User-Agent": "Octop"},
+        headers={"Accept": "application/json", "User-Agent": "agentbuddy"},
     )
     try:
         with urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:  # noqa: S310

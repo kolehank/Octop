@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderPreset } from "./useProviders";
 import {
+  groupPresets,
   isEmbeddingLaneProvider,
   isLocalProviderRow,
   isOllamaProviderRow,
@@ -34,7 +35,7 @@ describe("groupPresets", () => {
       preset("tn-a", "Tn A", "tencent", "腾讯"),
       preset("tn-b", "Tn B", "tencent", "腾讯"),
     ]);
-    expect(grouped.map((g) => g.groupKey)).toEqual(["zhipu", "tencent"]);
+    expect(grouped.map((g) => g.groupKey)).toEqual(["tencent", "zhipu"]);
     expect(ungrouped.map((p) => p.id)).toEqual(["loose"]);
   });
 
@@ -46,7 +47,7 @@ describe("groupPresets", () => {
       preset("loose", "Loose"),
     ]);
     expect(grouped.map((g) => g.groupKey)).toEqual(["tencent"]);
-    expect(ungrouped.map((p) => p.id)).toEqual(["solo", "loose"]);
+    expect(ungrouped.map((p) => p.id)).toEqual(["loose", "solo"]);
   });
 });
 
@@ -154,5 +155,26 @@ describe("looksLikeOllamaProvider", () => {
         base_url: "http://127.0.0.1:8000/v1",
       }),
     ).toBe(false);
+  });
+});
+
+describe("groupPresets", () => {
+  it("groups iflytek as a brand group even with a single variant", () => {
+    const result = groupPresets([
+      {
+        id: "iflytek-astron-token-plan",
+        name: "iFlytek Astron Token Plan",
+        provider_group: "iflytek",
+        provider_group_name: "iFlytek Astron",
+        provider_variant: "token_plan",
+        protocol: "openai",
+        base_url: "https://maas-token-api.cn-huabei-1.xf-yun.com/v2",
+        models: [],
+      },
+    ]);
+    expect(result.grouped).toHaveLength(1);
+    expect(result.grouped[0].groupKey).toBe("iflytek");
+    expect(result.grouped[0].groupName).toBe("iFlytek Astron");
+    expect(result.ungrouped).toHaveLength(0);
   });
 });

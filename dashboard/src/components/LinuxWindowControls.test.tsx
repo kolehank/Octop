@@ -72,13 +72,13 @@ describe("Linux 方形窗口按钮", () => {
       "utf8",
     );
     expect(css).toMatch(
-      /\.agentbuddy-linux-controls button \{[^}]*border-radius:\s*0/,
+      /html\[data-agentbuddy-desktop-chrome="windows"\]\s*\.agentbuddy-linux-controls\s*button \{[^}]*border-radius:\s*0/,
     );
     expect(css).toMatch(
-      /\.agentbuddy-linux-controls-close:hover[\s\S]*background:\s*#e81123/,
+      /html\[data-agentbuddy-desktop-chrome="windows"\]\s*\.agentbuddy-linux-controls-close:hover[\s\S]*background:\s*#e81123/,
     );
     expect(css).not.toMatch(
-      /\.agentbuddy-linux-controls button \{[^}]*border-radius:\s*50%/,
+      /html\[data-agentbuddy-desktop-chrome="windows"\]\s*\.agentbuddy-linux-controls\s*button \{[^}]*border-radius:\s*50%/,
     );
   });
 

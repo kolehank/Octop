@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from octop_gateway.channels.discord import DiscordChannel, DiscordConfig
+from octop_gateway.channels.discord import DiscordChannel
 from octop_gateway.models import ChannelSubject, InboundMessage, MessageEvent
 from tests.unit.gateway.test_gateway_runtime_status import _make_gateway
 
@@ -103,12 +103,11 @@ async def test_discord_registration_forwards_config_and_routing(tmp_path, monkey
     await manager.start()
     try:
         await gateway._register_channel(row)
+        # White-label: Discord channel kind is disabled in this build.
         registered = manager.get_channel("discord1")
-        assert isinstance(registered, DiscordChannel)
-        assert registered.tenant_id == "agent1"
-        assert registered._config.allowed_channel_ids == ["200"]
-        assert registered._config.allow_all_channels is (allow_all is not False)
-        assert isinstance(registered._config, DiscordConfig)
+        assert registered is None
+        status = gateway.get_runtime_status("discord1")
+        assert status is not None and status.reason == "unsupported_kind"
         assert (
             ChannelCreateSpec("discord1", "agent1", 1, ChannelKind.DISCORD, "Discord").kind
             == "discord"

@@ -31,6 +31,7 @@ COMMANDS: dict[str, tuple[str, str, str]] = {
     "completion": (".commands.completion", "completion", "Shell completion utilities."),
     "clean": (".commands.clean", "clean", "Remove CLI state or wipe all of ~/.agentbuddy."),
     "backup": (".commands.backup", "backup", "Export and restore agentbuddy backups."),
+    "doctor": (".commands.doctor", "doctor", "Offline health checks."),
     "bridge": (".commands.bridge", "bridge", "Manage remote agentbuddy bridge peers."),
     "sandbox": (".commands.sandbox", "sandbox", "Manage sandbox containers."),
     "acp": (".commands.acp", "acp_cmd", "Run agentbuddy agent as ACP server (stdio)."),

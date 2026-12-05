@@ -35,7 +35,7 @@ services:
     privileged: true
     network_mode: host
     volumes:
-      - ${AGENTBUDDY_DATA:-~/.agentbuddy}:/data/.agentbuddy
+      - ${AGENTBUDDY_DATA:-${HOME:-/root}/.agentbuddy}:/data/.agentbuddy
       - /var/run/docker.sock:/var/run/docker.sock
       - /dev/binderfs:/dev/binderfs
       - ${AGENTBUDDY_PLATFORM_TOOLS:-../.tools/platform-tools}:/opt/android-sdk/platform-tools:ro
@@ -51,3 +51,4 @@ services:
       - AGENTBUDDY_ENABLE_MOBILE=${AGENTBUDDY_ENABLE_MOBILE:-1}
       - ANDROID_HOME=/opt/android-sdk
       - ANDROID_SDK_ROOT=/opt/android-sdk
+

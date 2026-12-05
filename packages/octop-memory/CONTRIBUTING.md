@@ -1,8 +1,23 @@
 # Contributing
 
-Read the [README](README.md) for an introduction and this guide for implementation and contribution workflows.
+Welcome! We appreciate bug reports, sanitized bad case reports, documentation improvements, host integrations, and code PRs.
+Read the [README](README.md) ([Chinese](README_CN.md)) for an overview, and follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 Shared coding-agent rules live in [AGENTS.md](AGENTS.md). Host installation, configuration, and integration contracts
 are maintained in the [integration guide](docs/integrations.md) ([Chinese](docs/integrations_CN.md)).
+
+## Quick path for external contributors
+
+If you are making your first contribution, you do **not** need to learn every internal engineering document upfront:
+
+1. **Pick a task** from [`good first issue`](https://github.com/TencentCloud/octop-memory/labels/good%20first%20issue) or [`help wanted`](https://github.com/TencentCloud/octop-memory/labels/help%20wanted), or discuss larger changes in [GitHub Discussions](https://github.com/TencentCloud/octop-memory/discussions) first.
+2. **Fork and branch from `develop`**: `git checkout -b fix/short-topic origin/develop` (or `feature/...`).
+3. **Implement with a synthetic test**: reproduce the bug or cover the new behavior using synthetic data and a temporary database.
+4. **Run the local gate**: `make install && make all`.
+5. **Open a PR against `develop`** with a clear English title and a brief summary of what changed and how you tested it.
+
+> **First-time PRs & internal docs:** External contributors submitting a focused bug fix, test, example, or doc update do **not** need to update `docs/agent/HANDOFF.md`, `PROJECT_MAP.md`, `README_AUDIT.md`, or the GitHub Wiki themselves — maintainers will help synchronize internal engineering docs and bilingual Wiki pages during review.
+>
+> **Recognition:** Merged PRs and adopted issue / bad case reports are credited inline in [CHANGELOG.md](CHANGELOG.md) and listed in [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
 
 ## Getting started
 
@@ -86,10 +101,25 @@ The separate `thread prune --dry-run` command previews the count or age window a
 The window counts graph checkpoints, including intermediate steps within a turn. Retention can keep older checkpoints
 and writes needed by a survivor. Pruning preserves survivor IDs and detaches a parent link only at an independent boundary.
 Threads with subgraphs retain their cross-stream history unless explicit subgraph removal passes the pruning guards.
-Scheduled SQLite maintenance keeps replay dependencies and skips threads with pending work or subgraphs.
+Hosts can pass their graph's `messages_channel` to `prune_checkpoints` for root-only threads and for
+PostgreSQL threads whose subgraph streams qualify for removal.
+When a retained boundary depends on its deleted parent solely for messages, pruning replays that channel with
+the host's reducer and stores the snapshot on the existing checkpoint in the same transaction as deletion.
+Scheduled Harness maintenance prunes SQLite threads and skips threads with pending work or subgraphs.
+PostgreSQL checkpoint tables are shared across agents and hosts. For a preview, specify a verified
+`--thread-id`. To apply, also pass `--offline` after stopping all execution, resumes and forks for
+that thread across all hosts. Keep the thread paused until pruning returns. The library API uses
+`thread_id` and `offline=True`. The caller verifies ownership and coordinates the pause.
+PostgreSQL removes task-scoped subgraph streams only with explicit opt-in, one retained completed root,
+and no pending work. Threads with persistent or unrecognized subgraph namespaces are preserved.
+PostgreSQL keeps LangGraph's native message blob versions, verifies retained rows sharing a snapshot
+version, and removes unreferenced versions belonging to deleted checkpoints. The transaction defers if a
+checkpoint table has a conflicting writer. PostgreSQL checkpoint backups contain table rows as transactional COPY SQL.
+Restore with `psql -f <backup>` to an empty database with matching LangGraph checkpoint tables initialized.
 The host coordinates `slim_live_checkpoints`: pause new invocations, coordinate readers, and resume.
-Long-lived readers may delay WAL reclamation. These format-maintenance operations support SQLite only and explicitly
-reject PostgreSQL, which uses its original saver. `checkpoint_ns` is not the memory namespace.
+Long-lived readers may delay WAL reclamation. Field deduplication, expansion and `slim_live_checkpoints`
+operate on SQLite files. PostgreSQL uses the original saver layout and ordinary VACUUM during idle maintenance.
+`checkpoint_ns` is not the memory namespace.
 
 ## Pull requests and releases
 

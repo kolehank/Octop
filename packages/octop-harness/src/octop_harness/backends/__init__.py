@@ -69,7 +69,7 @@ _BUILTIN_TYPES: frozenset[str] = frozenset(
         "oss",  # Alibaba Cloud OSS (uses official oss2)
         "obs",  # Huawei Cloud OBS (uses official esdk-obs-python)
         "docker",  # agent-scoped Docker sandbox ([docker] extra)
-        "opensandbox",  # remote OpenSandbox ([opensandbox] extra)
+                "opensandbox",  # remote OpenSandbox ([opensandbox] extra)
     },
 )
 
@@ -192,6 +192,7 @@ def resolve_backend(
         return _build_docker(kwargs, workspace_dir=workspace_dir)
     if backend_type == "opensandbox":
         return _build_opensandbox(kwargs)
+    # cubesandbox backend is not shipped in this build (Tencent-cloud only).
     # Unreachable: ``backend_type`` was already validated against ``_BUILTIN_TYPES``.
     raise AssertionError(f"unhandled backend type {backend_type!r}")  # pragma: no cover
 
@@ -600,23 +601,3 @@ def _build_opensandbox(kwargs: dict[str, Any]) -> BackendProtocol:
     return OpenSandbox(**kwargs)
 
 
-__all__ = [
-    "DEFAULT_BACKEND_SPEC",
-    "BackendWorkspace",
-    "BubbledLocalShellBackend",
-    "HarnessLocalShellBackend",
-    "MountedCompositeBackend",
-    "ProbeResult",
-    "anchor_at_backend_root",
-    "cos_spec_to_s3_compat",
-    "probe_backend",
-    "resolve_backend",
-    "spec_supports_execution",
-]
-
-from octop_harness.backends.bwrap_shell import BubbledLocalShellBackend
-from octop_harness.backends.local_shell import HarnessLocalShellBackend
-from octop_harness.backends.probe import ProbeResult, probe_backend
-from octop_harness.backends.s3_backend import cos_spec_to_s3_compat
-from octop_harness.backends.utils import anchor_at_backend_root
-from octop_harness.backends.workspace import BackendWorkspace

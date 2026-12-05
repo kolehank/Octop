@@ -49,7 +49,7 @@ FROM node:20-slim AS frontend-builder
 ARG NPM_REGISTRY=
 # Vite 生产打包在 rendering chunks 时峰值接近 2GB。2048 会在 GC 压力下以
 # 退出码 134（V8 heap out of memory）中止，同一次矩阵里有的架构过、有的不过。
-# 4096 与 `make build-frontend`、fnos-build-fpk 一致。这是上限，不会预占。
+# 4096 与 `make build-frontend` 一致。这是上限，不会预占。
 # 内存不足 4GB 的机器用 --build-arg NODE_MAX_OLD_SPACE_SIZE=1024 调低。
 ARG NODE_MAX_OLD_SPACE_SIZE=4096
 WORKDIR /build/dashboard
@@ -129,6 +129,8 @@ WORKDIR /app
 # full：桌面、本地向量、OCR。lite：只留运行所需的 browser extra。
 ARG OCTOP_IMAGE_VARIANT=full
 COPY pyproject.toml uv.lock README.md LICENSE ./
+# uv workspace:四个上游包源码在本仓库 packages/,--frozen 解析需要它们在位
+COPY packages/ ./packages/
 RUN --mount=type=cache,target=/root/.cache/uv \
     if [ -n "$PIP_INDEX_URL" ]; then \
         export UV_INDEX_URL="$PIP_INDEX_URL"; \
@@ -143,7 +145,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
          uv sync --frozen --no-install-project --no-dev --extra browser; \
        else \
          uv sync --frozen --no-install-project --no-dev \
-           --extra browser --extra desktop --extra local-embedding --extra knowledge-ocr; \
+           --extra browser --extra desktop --extra local-embedding --extra knowledge-ocr \
+           --extra deploy-full; \
        fi \
     && apt-get purge -y --auto-remove build-essential \
     && rm -rf /var/lib/apt/lists/*
@@ -171,10 +174,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
          && .venv/bin/python -c "import octop"; \
        else \
          uv sync --frozen --no-dev \
-           --extra browser --extra desktop --extra local-embedding --extra knowledge-ocr \
+           --extra browser --extra desktop --extra local-embedding --extra knowledge-ocr --extra deploy-full \
          && .venv/bin/python -c "import cv2, fastembed, huggingface_hub, mss, rapidocr, onnxruntime, pymupdf; import importlib.util; assert importlib.util.find_spec('pynput')" \
          && apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk; \
        fi \
+    && .venv/bin/python -c "import octop_harness.backends.opensandbox_sandbox as _ossb; import octop_harness.backends.docker_sandbox as _dsb; import octop_harness.backends.bwrap_shell as _bws" \
     && if dpkg -s build-essential >/dev/null 2>&1; then \
          # 依赖层已卸掉编译器。lite 没有 apt 列表，未安装就跳过。
          apt-get purge -y --auto-remove build-essential; \

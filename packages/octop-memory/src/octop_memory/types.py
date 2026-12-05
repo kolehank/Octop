@@ -75,7 +75,8 @@ class RawEvent:
     - ``timestamp``: when the event happened (host-supplied if present,
       otherwise plugin local clock at capture time).
     - ``event_type``: the kind of event (see ``RawEventType``).
-    - ``content``: the searchable text body (FTS-indexed).
+    - ``content``: the original archived body. Raw search indexes its text
+      with serialized image blocks removed.
     - ``payload``: arbitrary structured fields (role / tool_name /
       target_file / token_usage / ...). NOT indexed by FTS.
     """
@@ -130,6 +131,21 @@ RecommendedAction = Literal[
     "needs_review",
 ]
 DecidedBy = Literal["auto", "user", "rule", "portable"]
+
+
+@dataclass(frozen=True)
+class CodexFact:
+    """One independently updateable statement and the user's exact supporting words."""
+
+    event_id: str
+    kind: Literal["Preference", "Decision", "Fact"]
+    assertion: str
+    quote: str
+    scope: str = ""
+    aspect: str = ""
+    value: str = ""
+    relation: Literal["new", "repeat", "change", "conflict"] = "new"
+    target_id: str | None = None
 
 
 @dataclass
@@ -471,6 +487,7 @@ JournalAction = Literal[
     "gc_orphan_raw_event",
     "consolidate",
     "entity_merge",
+    "entity_review",
     "migration_in",
 ]
 

@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 
+from octop_memory.core import Memory
 from octop_memory.domain.alias import normalize_alias
 from octop_memory.storage.backends.sqlite import SqliteMemoryBackend
 from octop_memory.types import (
@@ -847,6 +848,78 @@ def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
         be.close()
 
 
+def test_capture_receipts_bootstrap_legacy_and_roll_back(backend: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    memory = Memory(namespace=backend._ns, backend=backend)
+    legacy = memory.add_raw(
+        "An existing source message.",
+        event_type="user_message",
+        host="codex",
+        session_id="s",
+        user="client",
+        payload={"octop_event_key": "src:first"},
+    )
+    # More than one bootstrap page, including an already-duplicated legacy key.
+    backend.save_raw_batch([replace(legacy, id=f"legacy-{i}", payload={"src_key": str(i)}) for i in range(205)])
+    backend.save_raw(replace(legacy, id="legacy-copy"))
+    new = replace(legacy, id="new", content="A new source message.")
+    original = backend.save_raw_batch
+
+    def interrupt(events: list[RawEvent]) -> None:
+        original(events)
+        raise RuntimeError("simulated failed commit")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(backend, "save_raw_batch", interrupt)
+        with pytest.raises(RuntimeError, match="failed commit"):
+            memory.capture_raw_batch("client", "s", [new], ["src:new"])
+    assert backend.get_raw("new") is None
+    accepted, rows = memory.capture_raw_batch("client", "s", [legacy, new], ["src:first", "src:new"])
+    assert accepted == 1
+    assert rows[0].id in {legacy.id, "legacy-copy"} and rows[1].id == "new"
+    accepted, rows = memory.capture_raw_batch("client", "s", [replace(new, id="retry")], ["src:204"])
+    assert accepted == 0 and rows[0].id == "legacy-204"
+    assert backend.get_raw(legacy.id) and backend.get_raw("legacy-copy")
+    backend.delete_raw_before(datetime.now(UTC) + timedelta(days=1))
+    assert memory.capture_raw_batch("client", "s", [new], ["src:new"]) == (0, [])
+
+
+def test_capture_receipts_race_across_connections(backend: Any) -> None:
+    from octop_memory.application.runtime import MemoryRuntime
+    from octop_memory.storage.backends.postgres import PostgresMemoryBackend
+
+    peer = (
+        SqliteMemoryBackend(backend._ns, backend._db_path)
+        if isinstance(backend, SqliteMemoryBackend)
+        else PostgresMemoryBackend(backend._ns, PG_DSN)
+    )
+    barrier = threading.Barrier(2)
+
+    def capture(memory: Memory) -> dict[str, Any]:
+        runtime = MemoryRuntime(memory)
+        event = {
+            "event_type": "user_message",
+            "content": "Same delivery on independent connections.",
+            "payload": {"turn_id": "t", "octop_event_key": "src:message"},
+        }
+        barrier.wait(timeout=10)
+        return runtime.capture(
+            {"host": "codex", "user": "caller", "session_id": "session", "events": [event], "evidence_for_turn": "t"},
+            idempotent=True,
+        )
+
+    try:
+        memories = [Memory(namespace=backend._ns, backend=be) for be in (backend, peer)]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(capture, memories))
+        assert sorted(r["accepted"] for r in results) == [0, 1]
+        assert results[0]["user_event_ids"] == results[1]["user_event_ids"]
+        assert len(backend.list_raw(session_id="session")) == 1
+    finally:
+        peer.close()
+
+
 def _expect_duplicate(backend: Any) -> type[BaseException]:
     """The error a strict re-insert raises on this backend."""
     if isinstance(backend, SqliteMemoryBackend):
@@ -1138,6 +1211,45 @@ class TestRawEventParity:
         backend.save_raw(_make_raw(id="hit", content="kubernetes rollout notes"))
         backend.save_raw(_make_raw(id="miss", content="grocery shopping list"))
         assert {e.id for e in backend.search_raw("kubernetes")} == {"hit"}
+
+    def test_raw_image_search_indexes_and_ranks_only_caption_text(self, backend: Any) -> None:
+        from octop_memory import Memory, MemoryService
+
+        image = json.dumps(
+            {
+                "type": "image_url",
+                "workspace_path": "inbound/payloadonly.png",
+                "image_url": {"url": "data:image/png;base64,encodedpayload"},
+            }
+        )
+        pure_image = f"User sent an image.\n{image}\n[image]"
+        caption = "rolloutmemo deployment checklist"
+        mixed = f"{image}\nUser sent an image.\n{caption}"
+        backend.save_raw(_make_raw(id="mixed", content=mixed))
+        backend.save_raw_batch(
+            [
+                _make_raw(id="pure", content=pure_image),
+                _make_raw(id="placeholder", content="用户发送了图片。"),
+                _make_raw(id="other-caption", content='Different notes\n{"base64":"rolloutmemo","type":"image"}'),
+                _make_raw(id="unrelated-json", content='{"type":"image","description":"jsonexample"}'),
+            ]
+        )
+
+        assert backend.search_raw("workspace_path") == []
+        assert backend.search_raw("encodedpayload") == []
+        assert backend.search_raw("User sent an image") == []
+        assert [event.id for event in backend.search_raw("jsonexample")] == ["unrelated-json"]
+        assert [event.id for event in backend.search_raw("rolloutmemo", limit=1)] == ["mixed"]
+        assert [event.id for event in backend.search_raw("rolloutmemo")] == ["mixed"]
+
+        memory = Memory(namespace="raw_image", backend=backend)
+        service = MemoryService(memory, config={"recall": {"raw_policy": "always"}})
+        assert not service.search("encodedpayload")["hits"]
+        [hit] = service.search("rolloutmemo", max_results=1)["hits"]
+        assert hit["source_id"] == "mixed"
+        assert hit["snippet"] == caption
+        assert mixed in service.get(hit["path"])["excerpt"]
+        assert memory.get_raw("pure").content == pure_image
 
     def test_delete_before_returns_count(self, backend: Any) -> None:
         backend.save_raw(_make_raw(id="old", timestamp=_now() - timedelta(days=5)))
@@ -2050,3 +2162,902 @@ class TestMemoryNodeParity:
         )
         assert backend.delete_node("root", cascade=True) is True
         assert backend.get_node("branch") is None
+
+
+class TestEntityIdentityAndRecall:
+    def test_typed_writes_and_ambiguous_legacy_owners(self, backend: Any) -> None:
+        from dataclasses import replace
+
+        from octop_memory import Memory
+        from octop_memory.pipeline.promotion import PromotionWorker
+        from octop_memory.pipeline.promotion.checks import check_entity
+        from octop_memory.pipeline.promotion.fallback import run_fallback_pass
+
+        memory = Memory(namespace="entities", backend=backend)
+        project_atom, project, _ = memory.create_atom("发布在下周", entity_name="青禾", entity_type="Project")
+        _, person, _ = memory.create_atom("下周入职", entity_name="青禾", entity_type="Person")
+        assert project.id != person.id and memory.find_entity_by_alias("青禾") is None
+        candidate = memory.get_candidate(project_atom.candidate_id)
+        assert candidate is not None
+        assert check_entity(candidate, resolver=memory).entity_id == project.id
+        assert check_entity(replace(candidate, subject_entity_type="Person"), resolver=memory).entity_id == person.id
+        assert memory.find_entity_by_name("青禾") is None
+        assert memory.find_entity_by_name("青禾", entity_type="Person").id == person.id
+        twin = replace(project, id="other-project")
+        memory.add_entity(twin)
+        assert memory.find_entity_by_name("青禾", entity_type="Project") is None
+        with pytest.raises(ValueError, match="ambiguous"):
+            memory.create_atom("增加一个副本", entity_name="青禾", entity_type="Project")
+        pending = replace(candidate, id="pending", status="pending", assertion="增加一个副本", target_entity_id=None)
+        memory.add_candidate(pending)
+        decision = PromotionWorker(memory).promote([pending])
+        assert decision.needs_review == 1
+        pending = memory.get_candidate("pending")
+        assert pending is not None
+        stale = datetime.now(UTC) - timedelta(days=10)
+        memory.update_candidate_status(pending.id, status="needs_review", decided_at=stale)
+        run_fallback_pass(memory)
+        assert memory.get_candidate("pending").status == "needs_review"
+        with pytest.raises(ValueError, match="candidate type"):
+            PromotionWorker(memory).approve(pending, entity_id=person.id)
+        approved = PromotionWorker(memory).approve(pending, entity_id=twin.id)
+        assert approved.atom is not None and approved.atom.entity_id == twin.id
+        assert memory.get_atom(project_atom.id).entity_id == project.id
+
+    def test_longest_known_name_and_cross_entity_evidence(self, backend: Any) -> None:
+        from octop_memory import Memory
+        from octop_memory.pipeline.recall import recall_for_prompt
+
+        memory = Memory(namespace="entities", backend=backend)
+        base, _, _ = memory.create_atom("采购预算为三万元", entity_name="星河", entity_type="Project")
+        plus, project, _ = memory.create_atom("采购预算为五万元", entity_name="星河二期", entity_type="Project")
+        memory.add_alias(Alias("云帆", project.id, "Project", "user", datetime.now(UTC)))
+        other, _, _ = memory.create_atom("星河二期的交接材料归档在蓝柜", entity_name="小林", entity_type="Person")
+        for i in range(21):
+            memory.create_atom(f"巡检批次 {i} 已归档", entity_id=project.id)
+
+        def ids(q: str) -> list[str]:
+            return [s.source_id for s in recall_for_prompt(memory, q).snippets]
+
+        assert ids("星河二期的采购预算是多少") == [plus.id]
+        assert ids("星河的采购预算是多少") == [base.id]
+        assert plus.id in ids("云帆采购预算")
+        assert other.id in ids("星河二期交接材料在哪")
+        assert other.id not in ids("星河的交接材料在哪")
+        assert other.id in ids("交接材料")
+        classic, _, _ = memory.create_atom("维护窗口在周一", entity_name="Hermes", entity_type="Project")
+        lite, _, _ = memory.create_atom("维护窗口在周二", entity_name="Hermes Lite", entity_type="Project")
+        v2, _, _ = memory.create_atom("维护窗口在周三", entity_name="Hermes2", entity_type="Project")
+        assert ids("Hermes 的维护窗口") == [classic.id]
+        assert ids("Hermes Lite的维护窗口") == [lite.id]
+        assert ids("Hermes2的维护窗口") == [v2.id]
+
+    def test_similar_name_candidates_match_a_literal_prefix(self, backend: Any) -> None:
+        subject = _make_entity(id="subject", canonical_name="_Hermes")
+        backend.save_entity(subject)
+        for name in ("_Hermes2", "_\U0010ffff", "Other"):
+            backend.save_entity(_make_entity(id=name, canonical_name=name))
+
+        candidates = backend.similar_name_candidates(subject, "_", limit=32)
+        assert {entity.canonical_name for entity in candidates} == {"_Hermes2", "_\U0010ffff"}
+
+    def test_background_entity_review_has_durable_evidence(self, backend: Any) -> None:
+        from dataclasses import replace
+
+        from octop_memory import Memory, MemoryService
+        from octop_memory.pipeline.lifecycle.dreaming import run_entity_dreaming
+
+        memory = Memory(namespace="entities", backend=backend)
+        atom, project, _ = memory.create_atom("我们内部把Hermes叫信使。", entity_name="Hermes", entity_type="Project")
+        memory.create_atom("测试发布", entity_name="Hermes2", entity_type="Project")
+        _, person, _ = memory.create_atom("明天入职", entity_name="青禾", entity_type="Person")
+        memory.add_atom(replace(atom, id="legacy-wrong", entity_id=person.id))
+        MemoryService(memory).review_new_memory()
+        findings = memory.list_journal(action="entity_review")
+        assert {"alias_declaration", "similar_name", "assignment_mismatch"} <= {r.note for r in findings}
+        suggestion = next(r for r in findings if r.note == "alias_declaration")
+        assert suggestion.target_entity_id == project.id and suggestion.target_atom_id == atom.id
+        assert suggestion.after["alias"] == "信使" and suggestion.after["quote_event_id"] == atom.quote_event_id
+        for _ in range(6):
+            run_entity_dreaming(memory, limit=1)
+        assert {r.id for r in memory.list_journal(action="entity_review")} == {r.id for r in findings}
+        assert memory.get_atom("legacy-wrong").entity_id == person.id
+        assert memory.find_entity_by_alias("信使") is None
+
+
+@pytest.fixture
+def deterministic_recall(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These are storage/lexical assertions. Exercise the real database reads
+    # even if a scheduled worker or database takes longer than an interactive turn.
+    from octop_memory.pipeline.recall import multi_source
+    from octop_memory.pipeline.recall.timeout import Stopwatch
+
+    monkeypatch.setattr(Stopwatch, "elapsed_ms", property(lambda _: 0))
+    monkeypatch.setattr(multi_source, "with_deadline", lambda search, **_: search())
+
+
+@pytest.mark.usefixtures("deterministic_recall")
+class TestRecallAdmission:
+    @pytest.fixture
+    def memory(self, backend: Any) -> Memory:
+        return Memory(namespace="admission", backend=backend)
+
+    def test_rejected_atoms_do_not_take_entity_slots(self, memory: Memory) -> None:
+        from octop_memory.pipeline.recall import recall_for_prompt
+
+        good, owner, _ = memory.create_atom("Amber zinnia signoff.", entity_name="Atlas", importance="low")
+        for text in ("Amber paperwork.", "Amber weekly check.", "Amber status."):
+            memory.create_atom(text, entity_id=owner.id, importance="high")
+        result = recall_for_prompt(memory, "amber zinnia", min_token_coverage=1, weights=(0, 1, 0, 0, 0))
+        assert [s.source_id for s in result.snippets] == [good.id]
+
+    def test_rejected_near_duplicate_does_not_suppress_eligible_atom(self, memory: Memory) -> None:
+        from octop_memory.pipeline.recall import recall_for_prompt
+
+        text = "Amber launch requires signoff by every owner before official release"
+        _, owner, _ = memory.create_atom(text, entity_name="Atlas", importance="high")
+        good, _, _ = memory.create_atom(text + " zinnia", entity_id=owner.id, importance="low")
+        result = recall_for_prompt(memory, "amber zinnia", min_token_coverage=1, weights=(0, 1, 0, 0, 0))
+        assert [s.source_id for s in result.snippets] == [good.id]
+
+    @pytest.mark.parametrize("quoted", [False, True])
+    def test_only_eligible_atoms_block_raw_fallback(self, memory: Memory, quoted: bool) -> None:
+        from octop_memory.pipeline.recall import recall_for_prompt
+
+        raw = memory.add_raw("Amber zinnia signoff is Friday.", session_id="history", event_type="user_message")
+        if quoted:
+            memory.add_entity(_make_entity())
+            atom = _make_atom(
+                assertion="Amber ledger.", raw_event_ids=[raw.id], quote_event_id=raw.id, verbatim_quote=raw.content
+            )
+            memory.add_atom(atom)
+        else:
+            atom, _, _ = memory.create_atom("Amber ledger.", entity_name="Ledger")
+        args = {"min_token_coverage": 1.0, "atom_only": False}
+        assert [s.source_id for s in recall_for_prompt(memory, "amber zinnia", **args).snippets] == [raw.id]
+        assert not recall_for_prompt(memory, "amber zinnia", session_id="history", **args).snippets
+        assert not recall_for_prompt(memory, "amber zinnia", min_token_coverage=1).snippets
+        assert [s.source_id for s in recall_for_prompt(memory, "amber", **args).snippets] == [atom.id]
+
+    def test_resolved_project_name_and_alias_supply_scope(self, memory: Memory) -> None:
+        from octop_memory import MemoryService
+
+        atom, owner, _ = memory.create_atom("Invoices require approval.", entity_name="Fjord", entity_type="Project")
+        memory.add_alias(Alias("fjord-team", owner.id, "Project", "user", owner.created_at))
+        memory.create_atom("Invoices require a receipt.", entity_name="Beacon", entity_type="Project")
+        service = MemoryService(memory)
+        for query in ("Fjord", "fjord-team", "Fjord invoices"):
+            assert [s.source_id for s in service.recall(query, min_token_coverage=1).snippets] == [atom.id]
+        assert not service.recall("Fjord invoices cobalt", min_token_coverage=1).snippets
+
+    @pytest.mark.parametrize("query", ["port 8088", "端口8088", "8088"])
+    def test_exact_coverage_counts_numeric_ports(self, memory: Memory, query: str) -> None:
+        from octop_memory import MemoryService
+
+        good, _, _ = memory.create_atom("Service port 8088 / 端口8088.", entity_name="Web")
+        memory.create_atom("Service port 5432 / 端口5432.", entity_name="Storage")
+        hits = MemoryService(memory).recall(query, min_token_coverage=1).snippets
+        assert [s.source_id for s in hits] == [good.id]
+
+    @pytest.mark.parametrize(("first", "second"), [(1, 5), (5, 1)])
+    def test_cached_limit_agrees_with_fresh_recall(self, memory: Memory, first: int, second: int) -> None:
+        from octop_memory.pipeline.recall import recall_for_prompt
+        from octop_memory.pipeline.recall.cache import RecallCache
+
+        memory.create_atom("Amber invoice approval.", entity_name="Finance")
+        memory.create_atom("Amber deploy freeze.", entity_name="Engineering")
+        cache = RecallCache()
+        initial = recall_for_prompt(memory, "amber", thread_id="t", limit=first, cache=cache)
+        reused = recall_for_prompt(memory, "amber", thread_id="t", limit=second, cache=cache)
+        fresh = recall_for_prompt(memory, "amber", thread_id="t", limit=second, cache=RecallCache())
+        assert len(initial.snippets) == min(first, 2)
+        assert len(fresh.snippets) == min(second, 2)
+        assert reused == fresh
+
+
+@pytest.mark.usefixtures("deterministic_recall")
+class TestLexicalFieldRecall:
+    def test_only_returns_numbers_for_the_queried_project_and_role(self, backend: Any) -> None:
+        from dataclasses import replace
+
+        from octop_memory import Memory, MemoryService
+
+        memory = Memory(namespace="contacts", backend=backend)
+        service = MemoryService(memory)
+        signer, alder, _ = memory.create_atom(
+            "签字人是小周，电话是 010-55501234。", entity_name="青杉", entity_type="Project"
+        )
+        memory.create_atom("负责人电话暂缺，工单号为 12345678。", entity_id=alder.id)
+        owner, _, _ = memory.create_atom("牵头人的手机号为 13800001234。", entity_name="白桦", entity_type="Project")
+        memory.add_atom(replace(signer, id="tag-no-value", assertion="小周负责验收。", search_terms=["负责人电话"]))
+        cross, _, _ = memory.create_atom(
+            "青杉完成验收。白桦项目负责人的座机是 010-55504321。", entity_name="联络员", entity_type="Person"
+        )
+
+        def hits(question: str) -> set[str]:
+            return {s.source_id for s in service.recall(question).snippets}
+
+        assert hits("青杉的负责人电话是多少") == set()
+        assert hits("青杉的签字人电话是多少") == {signer.id}
+        assert hits("白桦的负责人电话是多少") == {owner.id, cross.id}
+        assert not hits("白桦的法务部电话是多少")
+
+        actual, _, _ = memory.create_atom("项目经理是小郑，联系电话是 +86 10 5550 6789。", entity_id=alder.id)
+        assert hits("青杉的责任人手机号是多少") == {actual.id}
+        assert hits("联系青杉的责任人要拨哪个号码") == {actual.id}
+        mail, _, _ = memory.create_atom("客服邮箱是 help@example.test。", entity_id=alder.id)
+        assert hits("青杉的服务台邮箱是什么") == {mail.id}
+        assert not hits("青杉的负责人邮箱是什么")
+
+    def test_paraphrases_retain_subject_units_and_document_type(self, backend: Any) -> None:
+        from octop_memory import Memory, MemoryService
+
+        memory = Memory(namespace="fields", backend=backend)
+        service = MemoryService(memory)
+        size, project, _ = memory.create_atom("单个附件不得超过 48 MiB。", entity_name="雨燕", entity_type="Project")
+        count, _, _ = memory.create_atom("一次最多上传三个文件。", entity_id=project.id)
+        backup, _, _ = memory.create_atom("备份将在七天后删除。", entity_id=project.id)
+        memory.create_atom("运行记录每七天巡检一次。", entity_id=project.id)
+        monthly, _, _ = memory.create_atom("月报统一使用 CSV。", entity_id=project.id)
+        memory.create_atom("周报由行政组归档。", entity_id=project.id)
+        memory.create_atom("附件上限是 200 MB。", entity_name="苍鹭", entity_type="Project")
+
+        def hits(question: str) -> set[str]:
+            return {s.source_id for s in service.recall(question).snippets}
+
+        assert hits("雨燕上传的文件可以多大") == {size.id}
+        assert hits("雨燕的备份保存多长时间") == {backup.id}
+        assert hits("雨燕的日志会保留几周") == set()
+        assert hits("雨燕每月工作汇总是什么格式") == {monthly.id}
+        assert hits("雨燕每周小结应该用什么格式") == set()
+        assert count.id in hits("雨燕一次最多上传几个文件")
+
+    def test_log_compound_survives_more_than_one_candidate_pool(self, backend: Any) -> None:
+        from octop_memory import Memory, MemoryService
+
+        memory = Memory(namespace="retention", backend=backend)
+        fact, project, _ = memory.create_atom("服务日志保留四十天。", entity_name="银杏", entity_type="Project")
+        for i in range(45):
+            memory.create_atom(f"日志巡检的第{i}批记录已核对。", entity_id=project.id)
+        result = MemoryService(memory).recall("银杏的运行记录留存多少天")
+        assert [s.source_id for s in result.snippets] == [fact.id]
+
+    def test_extracted_paraphrase_is_an_index_key_only(self, backend: Any) -> None:
+        from octop_memory import Memory, MemoryService
+        from octop_memory.pipeline.extractor import CandidateExtractor
+        from octop_memory.pipeline.promotion import PromotionWorker
+        from octop_memory.ports.llm.mock import MockLLMClient
+
+        memory = Memory(namespace="phrases", backend=backend)
+        service = MemoryService(memory)
+        raw = memory.add_raw("红色标签的工单先处理。", event_type="user_message")
+        item = {
+            "title": "工单优先级",
+            "candidate_type": "Decision",
+            "assertion": raw.content,
+            "verbatim_quote": raw.content,
+            "quote_event_id": raw.id,
+            "source_refs": [raw.id],
+            "subject": {"name": "榆树", "entity_type": "Project"},
+            "confidence": "high",
+            "importance": "high",
+            "recommended_action": "promote",
+            "search_phrases": ["榆树", "故障分诊", "故障分诊", "55512345", "队列顺序", "紧急分流", "第四条忽略"],
+        }
+        model = MockLLMClient(default_response=json.dumps({"candidates": [item]}, ensure_ascii=False))
+        result = CandidateExtractor(llm=model).extract([raw])
+        assert result.llm_calls == 1
+        memory.add_candidate(result.candidates[0])
+        decision = PromotionWorker(memory).promote_pending().decisions[0]
+        atom = decision.atom
+        assert atom is not None and atom.search_terms == ["榆树", "故障分诊", "队列顺序", "紧急分流"]
+        hits = service.recall("故障分诊").snippets
+        assert [(s.source_id, s.text) for s in hits] == [(atom.id, raw.content)]
+        assert memory.find_entity_by_alias("故障分诊") is None
+        corrected = memory.replace_atom(atom.id, assertion="表单现已统一归档。")
+        assert corrected is not None and corrected.search_terms == ["榆树"]
+        assert service.recall("故障分诊").snippets == []
+        assert len(model.calls) == 1
+
+
+def test_codex_reconciles_only_durable_evidence(backend: Any) -> None:
+    from dataclasses import replace
+
+    from octop_memory import Memory
+    from octop_memory.pipeline.promotion import PromotionWorker
+    from octop_memory.types import CodexFact
+
+    memory = Memory(namespace="review", backend=backend)
+
+    def fact(text: str, assertion: str, *, quote: str | None = None, **kwargs: Any) -> CodexFact:
+        event = memory.add_raw(
+            text,
+            event_type="user_message",
+            host="codex",
+            user="writer",
+            session_id="codex:one",
+            payload={"turn_id": text, "codex_review": True},
+        )
+        return CodexFact(
+            event.id, "Preference", assertion, quote or text, scope="user", aspect="report language", **kwargs
+        )
+
+    def submit(item: CodexFact) -> list[Any]:
+        return memory.propose_codex_facts([item], caller="writer")
+
+    a = fact("我平时看中文周报。", "用户习惯阅读中文版周报。", value="中文")
+    [draft] = submit(a)
+    b = fact("周报我一直看中文的。", "用户习惯于阅读中文周报。", value="中文", relation="repeat", target_id=draft.id)
+    assert submit(b)[0].id == submit(b)[0].id == draft.id
+    assert memory.get_candidate(draft.id).raw_event_ids == [a.event_id, b.event_id]
+    assert memory.related_codex_facts("someone_else", [a.quote]) == []
+    decided = PromotionWorker(memory).approve(memory.get_candidate(draft.id))
+    atom = decided.atom
+    assert atom is not None and len(atom.raw_event_ids) == 2
+    c = fact("我仍然要中文周报。", "用户持续选择中文版周报。", value="中文", relation="repeat", target_id=atom.id)
+    assert submit(c)[0].id == draft.id
+    assert memory.get_atom(atom.id).raw_event_ids == [a.event_id, b.event_id, c.event_id]
+    for temporary in ("这次周报改用英文，下次照旧。", "以后周报能不能用英文？"):
+        assert submit(fact(temporary, "用户要求英文周报。", quote="英文", relation="change", target_id=atom.id)) == []
+    assert (
+        submit(
+            fact(
+                "这次用日语，以后我的周报默认用中文。",
+                "用户长期选择中文周报。",
+                quote="以后我的周报默认用中文",
+                value="中文",
+                relation="repeat",
+                target_id=atom.id,
+            )
+        )[0].id
+        == draft.id
+    )
+    delayed = fact(
+        "以后我的周报改用法语。", "用户之后选择法语周报。", value="法语", relation="change", target_id=atom.id
+    )
+    uncertain = fact(
+        "我可能更喜欢英文周报。", "用户可能偏好阅读英文周报。", value="英文", relation="change", target_id=atom.id
+    )
+    assert submit(uncertain)[0].status == "conflict" and memory.get_atom(atom.id).deprecated_at is None
+    change = fact(
+        "以后我的周报改用英文。", "用户今后的周报采用英语。", value="英文", relation="change", target_id=atom.id
+    )
+    [changed] = submit(change)
+    assert changed.status == "promoted"
+    [live] = memory.list_atoms()
+    assert live.assertion == changed.assertion and live.quote_event_id == change.event_id
+    assert memory.get_atom(atom.id).superseded_by == live.id
+    assert submit(change)[0].id == changed.id
+    assert submit(b)[0].id == draft.id  # replay cannot resurrect a superseded value
+    wrong_scope = replace(
+        fact("以后甲组周报改用法语。", "甲组将改发法语周报。", value="法语", relation="change", target_id=live.id),
+        scope="甲组",
+    )
+    assert submit(wrong_scope)[0].status == "conflict"
+    assert [x.id for x in memory.list_atoms()] == [live.id]
+    stale = memory.get_candidate(submit(uncertain)[0].id)
+    with pytest.raises(ValueError, match="since changed"):
+        PromotionWorker(memory).approve(stale)
+    assert "codex_target" not in submit(wrong_scope)[0].payload
+    assert submit(delayed)[0].status == "conflict" and memory.get_atom(live.id).deprecated_at is None
+    manual = memory.store("用户偏好纯文字的周报版式。", metadata={"caller": "writer"})
+    owned = memory.related_codex_facts("writer", ["周报版式"])
+    assert manual.atom_id in {row["target_id"] for row in owned}
+    assert not memory.related_codex_facts("someone_else", ["周报版式"])
+    edited = memory.replace_atom(live.id, assertion="用户的周报改用双语。")
+    assert edited is not None
+    [matching] = [r for r in memory.related_codex_facts("writer", ["双语周报"]) if r["target_id"] == edited.id]
+    assert matching["value"] is None and matching["assertion"] == edited.assertion
+    independent = PromotionWorker(memory).approve(submit(wrong_scope)[0]).atom
+    assert independent is not None and memory.get_atom(edited.id).deprecated_at is None
+
+
+class TestLifecycleGcParity:
+    """Lifecycle GC runs identically on SQLite and PostgreSQL."""
+
+    def test_episode_evidence_survives_orphan_gc(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        old = _now() - timedelta(days=200)
+        ids = ("quote-only", "list-only", "also-listed", "orphan")
+        memory.add_raw_batch([_make_raw(id=key, timestamp=old, content=key) for key in ids])
+        memory.add_episodes([_make_episode(quote_event_id=ids[0], raw_event_ids=list(ids[1:3]))])
+
+        assert run_gc(memory, dry_run=True).orphan_raw_events_deleted == 1
+        assert memory.get_raw("orphan") is not None
+        assert run_gc(memory).orphan_raw_events_deleted == 1
+        assert memory.get_raw("orphan") is None
+        for key in ids[:3]:
+            assert memory.get_raw(key).content == key
+        assert run_gc(memory).total_deleted == 0
+
+    def test_deprecate_unlinks_leaf_in_same_transaction(self, backend: Any) -> None:
+        memory = Memory(namespace=backend._ns, backend=backend)
+        leaf = memory.store("retired fact", topic="architecture")
+        live = memory.store("live fact", topic="architecture")
+        with pytest.raises(RuntimeError, match="rollback"), backend.transaction():
+            assert memory.deprecate_atom(leaf.atom_id)
+            assert memory.get(leaf.id) is None
+            raise RuntimeError("rollback")
+        assert memory.get(leaf.id).content == "retired fact"
+        assert memory.get_atom(leaf.atom_id).deprecated_at is None
+        assert memory.deprecate_atom(leaf.atom_id)
+        assert not memory.deprecate_atom(leaf.atom_id)
+        assert memory.get_atom(leaf.atom_id).deprecated_at is not None
+        assert memory.get(leaf.id) is None
+        assert backend.get_node_by_atom_id(leaf.atom_id) is None
+        assert leaf.id not in {n.id for n in backend.get_children(leaf.parent_id)}
+        assert {n.id for n in memory.get_tree() if n.level == "leaf"} == {live.id}
+
+    def test_gc_repairs_legacy_leaves_in_batches(self, backend: Any) -> None:
+        from dataclasses import replace
+
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        live = memory.store("still active")
+        old = _now() - timedelta(days=200)
+        memory.add_atom(_make_atom(id="archived", deprecated_at=old))
+        # Recreate a pre-fix store, including leaves whose atoms were already purged.
+        for atom_id in ("archived", "missing-1", "missing-2"):
+            if backend.get_node_by_atom_id(atom_id) is None:
+                backend.save_node(replace(live, id=atom_id, atom_id=atom_id))
+
+        before = {n.id for n in memory.get_tree()}
+        preview = run_gc(memory, dry_run=True, max_rows_per_pass=1)
+        assert preview.stale_leaves_deleted == 1
+        assert before == {n.id for n in memory.get_tree()}
+        with pytest.raises(RuntimeError, match="rollback"), backend.transaction():
+            run_gc(memory, max_rows_per_pass=1)
+            raise RuntimeError("rollback")
+        assert before == {n.id for n in memory.get_tree()}
+        assert memory.get_atom("archived") is not None
+        first = run_gc(memory, max_rows_per_pass=1)
+        assert first.deprecated_atoms_deleted == 1
+        assert backend.get_node_by_atom_id("archived") is None
+        for _ in range(3):
+            run_gc(memory, max_rows_per_pass=1)
+        assert {n.id for n in memory.get_tree() if n.level == "leaf"} == {live.id}
+        assert run_gc(memory).total_deleted == 0
+
+    def test_gc_deletes_expired_and_keeps_recent_and_referenced(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old_cand = now - timedelta(days=60)
+        old_atom = now - timedelta(days=120)
+        old_raw = now - timedelta(days=200)
+        old_journal = now - timedelta(days=30)
+        recent = now - timedelta(days=1)
+
+        memory.add_raw_batch(
+            [
+                _make_raw(id="r-orphan-old", timestamp=old_raw, content="orphan-gc-marker-xyz"),
+                _make_raw(id="r-orphan-recent", timestamp=recent, content="recent-raw-keep"),
+                _make_raw(id="r-atom-quote", timestamp=old_raw, content="atom-quote-keep"),
+                _make_raw(id="r-atom-extra", timestamp=old_raw, content="atom-extra-keep"),
+                _make_raw(id="r-cand-quote", timestamp=old_raw, content="cand-quote-keep"),
+                _make_raw(id="r-cand-extra", timestamp=old_raw, content="cand-extra-keep"),
+            ]
+        )
+        memory.add_candidate(
+            _make_candidate(
+                id="c-rejected-old",
+                status="rejected",
+                raw_event_ids=["r-orphan-old"],
+                quote_event_id="r-orphan-old",
+                assertion="expired-rejected-marker-xyz",
+                created_at=old_cand,
+                decided_at=old_cand,
+            )
+        )
+        memory.add_candidate(
+            _make_candidate(
+                id="c-rejected-recent",
+                status="rejected",
+                raw_event_ids=["r-cand-extra"],
+                quote_event_id="r-cand-quote",
+                assertion="recent-rejected-keep",
+                created_at=recent,
+                decided_at=recent,
+            )
+        )
+        memory.add_candidate(
+            _make_candidate(
+                id="c-pending-old",
+                status="pending",
+                raw_event_ids=[],
+                quote_event_id="r-cand-quote",
+                assertion="old-pending-keep",
+                created_at=old_cand,
+                decided_at=None,
+            )
+        )
+        memory.add_atom(
+            _make_atom(
+                id="a-deprecated-old",
+                raw_event_ids=["r-orphan-old"],
+                quote_event_id="r-orphan-old",
+                assertion="expired-atom-marker-xyz",
+                occurred_at=old_atom,
+                created_at=old_atom,
+                superseded_by="a-active-old",
+                deprecated_at=old_atom,
+            )
+        )
+        memory.add_atom(
+            _make_atom(
+                id="a-deprecated-recent",
+                raw_event_ids=["r-atom-extra"],
+                quote_event_id="r-atom-quote",
+                assertion="recent-deprecated-keep",
+                occurred_at=recent,
+                created_at=recent,
+                superseded_by="a-active-old",
+                deprecated_at=recent,
+            )
+        )
+        memory.add_atom(
+            _make_atom(
+                id="a-active-old",
+                raw_event_ids=["r-atom-extra"],
+                quote_event_id="r-atom-quote",
+                assertion="active-atom-keep",
+                occurred_at=old_atom,
+                created_at=old_atom,
+                deprecated_at=None,
+            )
+        )
+        memory.append_journal(
+            JournalEntry(id="j-pipe-old-1", timestamp=old_journal, action="extract_run", actor="auto", note="old-1")
+        )
+        memory.append_journal(
+            JournalEntry(id="j-pipe-old-2", timestamp=old_journal, action="page_regen", actor="auto", note="old-2")
+        )
+        memory.append_journal(
+            JournalEntry(id="j-pipe-recent", timestamp=recent, action="extract_run", actor="auto", note="fresh")
+        )
+        memory.append_journal(
+            JournalEntry(id="j-decision-old", timestamp=old_journal, action="promote", actor="user", note="keep")
+        )
+
+        # Dry run counts what would be deleted without modifying any table.
+        # Note: r-orphan-old is still cited by c-rejected-old and a-deprecated-old during dry_run,
+        # so dry_run reports 0 orphan raws until those referencing rows are actually removed.
+        preview = run_gc(memory, dry_run=True, now=now)
+        assert preview.dry_run is True
+        assert preview.rejected_candidates_deleted == 1
+        assert preview.deprecated_atoms_deleted == 1
+        assert preview.orphan_raw_events_deleted == 0
+        assert preview.journal_rows_deleted == 2
+        assert memory.get_candidate("c-rejected-old") is not None
+        assert memory.get_atom("a-deprecated-old") is not None
+        assert memory.get_raw("r-orphan-old") is not None
+        assert len(memory.list_journal(limit=20)) == 4
+
+        # Actual run deletes expired candidate & atom first, making r-orphan-old unreferenced
+        # for sub-pass 3 in the same GC pass.
+        stats = run_gc(memory, dry_run=False, now=now)
+        assert stats.dry_run is False
+        assert stats.rejected_candidates_deleted == 1
+        assert stats.deprecated_atoms_deleted == 1
+        assert stats.orphan_raw_events_deleted == 1
+        assert stats.journal_rows_deleted == 2
+
+        # Verify deleted rows and FTS cleanup.
+        assert memory.get_candidate("c-rejected-old") is None
+        assert memory.get_atom("a-deprecated-old") is None
+        assert memory.get_raw("r-orphan-old") is None
+        assert memory.search_candidates("expired-rejected-marker-xyz") == []
+        assert memory.search_atoms("expired-atom-marker-xyz") == []
+        assert memory.search_raw("orphan-gc-marker-xyz") == []
+
+        # Verify surviving rows.
+        assert memory.get_candidate("c-rejected-recent") is not None
+        assert memory.get_candidate("c-pending-old") is not None
+        assert memory.get_atom("a-deprecated-recent") is not None
+        assert memory.get_atom("a-active-old") is not None
+        for keep_raw in ("r-orphan-recent", "r-atom-quote", "r-atom-extra", "r-cand-quote", "r-cand-extra"):
+            assert memory.get_raw(keep_raw) is not None, f"expected {keep_raw} to survive GC"
+        assert {j.id for j in memory.list_journal(limit=20)} == {"j-pipe-recent", "j-decision-old"}
+
+        # Idempotent second pass deletes nothing.
+        second = run_gc(memory, dry_run=False, now=now)
+        assert second.total_deleted == 0
+
+    def test_gc_does_not_starve_old_rows_behind_newer_entries(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old_cand = now - timedelta(days=60)
+        old_atom = now - timedelta(days=120)
+        recent = now - timedelta(days=1)
+
+        # Insert old expired rows first, then more newer/active rows than max_rows_per_pass.
+        for i in range(2):
+            memory.add_candidate(
+                _make_candidate(
+                    id=f"c-old-{i}",
+                    status="rejected",
+                    created_at=old_cand + timedelta(seconds=i),
+                    decided_at=old_cand + timedelta(seconds=i),
+                )
+            )
+            memory.add_atom(
+                _make_atom(
+                    id=f"a-old-{i}",
+                    occurred_at=old_atom + timedelta(seconds=i),
+                    created_at=old_atom + timedelta(seconds=i),
+                    deprecated_at=old_atom + timedelta(seconds=i),
+                )
+            )
+        for i in range(6):
+            memory.add_candidate(
+                _make_candidate(
+                    id=f"c-new-{i}",
+                    status="rejected",
+                    created_at=recent + timedelta(seconds=i),
+                    decided_at=recent + timedelta(seconds=i),
+                )
+            )
+            memory.add_atom(
+                _make_atom(
+                    id=f"a-live-{i}",
+                    occurred_at=recent + timedelta(seconds=i),
+                    created_at=recent + timedelta(seconds=i),
+                    deprecated_at=None,
+                )
+            )
+
+        stats = run_gc(memory, max_rows_per_pass=3, now=now)
+        assert stats.rejected_candidates_deleted == 2
+        assert stats.deprecated_atoms_deleted == 2
+        for i in range(2):
+            assert memory.get_candidate(f"c-old-{i}") is None
+            assert memory.get_atom(f"a-old-{i}") is None
+        for i in range(6):
+            assert memory.get_candidate(f"c-new-{i}") is not None
+            assert memory.get_atom(f"a-live-{i}") is not None
+
+    def test_gc_respects_max_rows_cap_and_include_orphan_raw_flag(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old = now - timedelta(days=200)
+
+        for i in range(5):
+            ts = old + timedelta(seconds=i)
+            memory.add_raw_batch([_make_raw(id=f"r-{i}", timestamp=ts, content=f"raw-{i}")])
+            memory.add_candidate(
+                _make_candidate(
+                    id=f"c-{i}",
+                    status="rejected",
+                    raw_event_ids=[],
+                    quote_event_id="",
+                    created_at=ts,
+                    decided_at=ts,
+                )
+            )
+            memory.add_atom(
+                _make_atom(
+                    id=f"a-{i}",
+                    raw_event_ids=[],
+                    quote_event_id="",
+                    occurred_at=ts,
+                    created_at=ts,
+                    deprecated_at=ts,
+                )
+            )
+            memory.append_journal(
+                JournalEntry(id=f"j-{i}", timestamp=ts, action="extract_run", actor="auto", note=f"n-{i}")
+            )
+
+        first = run_gc(memory, max_rows_per_pass=2, include_orphan_raw=False, now=now)
+        assert first.rejected_candidates_deleted == 2
+        assert first.deprecated_atoms_deleted == 2
+        assert first.orphan_raw_events_deleted == 0
+        assert first.journal_rows_deleted == 2
+
+        second = run_gc(memory, max_rows_per_pass=2, include_orphan_raw=True, now=now)
+        assert second.rejected_candidates_deleted == 2
+        assert second.deprecated_atoms_deleted == 2
+        assert second.orphan_raw_events_deleted == 2
+        assert second.journal_rows_deleted == 2
+
+    def test_gc_orphan_raw_short_circuits_when_no_expired_rows(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        recent = now - timedelta(days=1)
+        memory.add_raw_batch([_make_raw(id="r-recent-only", timestamp=recent, content="fresh")])
+        memory.add_atom(
+            _make_atom(
+                id="a-recent-only",
+                raw_event_ids=["r-recent-only"],
+                quote_event_id="r-recent-only",
+                occurred_at=recent,
+                created_at=recent,
+            )
+        )
+
+        assert run_gc(memory, orphan_raw_days=180, dry_run=True, now=now).orphan_raw_events_deleted == 0
+        assert run_gc(memory, orphan_raw_days=180, dry_run=False, now=now).orphan_raw_events_deleted == 0
+        assert memory.get_raw("r-recent-only") is not None
+
+    def test_gc_orphan_raw_does_not_hydrate_rows(self, backend: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old = now - timedelta(days=200)
+        memory.add_raw_batch([_make_raw(id="r-blob", timestamp=old, content="x" * 2000, payload={"blob": "y" * 2000})])
+
+        def boom(*_args: object, **_kwargs: object) -> list[object]:
+            raise AssertionError("orphan GC must not hydrate full raw rows")
+
+        monkeypatch.setattr(memory, "list_raw", boom)
+        stats = run_gc(memory, orphan_raw_days=180, now=now)
+        assert stats.orphan_raw_events_deleted == 1
+        assert memory.get_raw("r-blob") is None
+
+    def test_gc_rolls_back_inside_explicit_transaction(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle import run_gc
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old = now - timedelta(days=200)
+        memory.add_raw_batch([_make_raw(id="r-tx", timestamp=old, content="tx-raw")])
+        memory.add_candidate(
+            _make_candidate(
+                id="c-tx",
+                status="rejected",
+                raw_event_ids=[],
+                quote_event_id="",
+                created_at=old,
+                decided_at=old,
+            )
+        )
+
+        with pytest.raises(RuntimeError, match="abort-gc-tx"), backend.transaction():
+            stats = run_gc(memory, now=now)
+            assert stats.rejected_candidates_deleted == 1
+            assert stats.orphan_raw_events_deleted == 1
+            raise RuntimeError("abort-gc-tx")
+
+        # Rollback restores deleted rows and leaves connection healthy for further writes.
+        assert memory.get_raw("r-tx") is not None
+        assert memory.get_candidate("c-tx") is not None
+        follow_up = memory.add_raw("after rollback write", event_type="manual")
+        assert memory.get_raw(follow_up.id) is not None
+
+    def test_idle_maintenance_runs_gc_on_backend(self, backend: Any) -> None:
+        from octop_memory.pipeline.lifecycle.maintenance import run_idle_maintenance
+
+        memory = Memory(namespace=backend._ns, backend=backend)
+        old = datetime(2020, 1, 1, tzinfo=UTC)
+        memory.add_candidate(
+            _make_candidate(
+                id="c-idle-old",
+                status="rejected",
+                raw_event_ids=[],
+                quote_event_id="",
+                created_at=old,
+                decided_at=old,
+            )
+        )
+        memory.append_journal(
+            JournalEntry(id="j-idle-old", timestamp=old, action="extract_run", actor="auto", note="stale")
+        )
+
+        stats = run_idle_maintenance(memory)
+        assert stats.gc_error is None
+        assert stats.gc is not None
+        assert stats.gc.rejected_candidates_deleted == 1
+        assert stats.gc.journal_rows_deleted == 1
+        assert memory.get_candidate("c-idle-old") is None
+
+
+def test_postgres_gc_isolates_namespaces(postgres_dsn: str) -> None:
+    """GC in one PostgreSQL namespace never deletes or reads references from another."""
+    from octop_memory.pipeline.lifecycle import run_gc
+    from octop_memory.storage.backends.postgres import PostgresMemoryBackend
+
+    ns_a = f"gc_iso_a_{uuid.uuid4().hex[:10]}"
+    ns_b = f"gc_iso_b_{uuid.uuid4().hex[:10]}"
+    be_a = PostgresMemoryBackend(namespace=ns_a, dsn=postgres_dsn)
+    be_b = PostgresMemoryBackend(namespace=ns_b, dsn=postgres_dsn)
+    try:
+        mem_a = Memory(namespace=ns_a, backend=be_a)
+        mem_b = Memory(namespace=ns_b, backend=be_b)
+        now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        old = now - timedelta(days=200)
+
+        # Identical IDs in both namespaces; only ns_b references the shared raw ID.
+        for mem in (mem_a, mem_b):
+            mem.add_raw_batch([_make_raw(id="shared-raw", timestamp=old, content="same-id-raw")])
+            mem.add_candidate(
+                _make_candidate(
+                    id="shared-cand",
+                    status="rejected",
+                    raw_event_ids=[],
+                    quote_event_id="",
+                    created_at=old,
+                    decided_at=old,
+                )
+            )
+            mem.add_atom(
+                _make_atom(
+                    id="shared-dep-atom",
+                    raw_event_ids=[],
+                    quote_event_id="",
+                    occurred_at=old,
+                    created_at=old,
+                    deprecated_at=old,
+                )
+            )
+            mem.append_journal(
+                JournalEntry(id="shared-journal", timestamp=old, action="extract_run", actor="auto", note="old")
+            )
+
+        # An Episode in B must not protect either raw row in A. A stale leaf in A
+        # must not unlink a same-ID leaf in B.
+        for mem in (mem_a, mem_b):
+            mem.add_raw_batch([_make_raw(id=k, timestamp=old) for k in ("ep-quote", "ep-list")])
+            mem.backend.save_node(
+                MemoryNode(
+                    id="legacy",
+                    level="leaf",
+                    atom_id="historical",
+                    parent_id=None,
+                    content="",
+                    topic=None,
+                    conversation_id=None,
+                    created_at=old,
+                    updated_at=old,
+                )
+            )
+        mem_b.add_episodes([_make_episode(quote_event_id="ep-quote", raw_event_ids=["ep-list"])])
+        mem_b.add_atom(
+            _make_atom(
+                id="b-live-atom",
+                raw_event_ids=["shared-raw"],
+                quote_event_id="shared-raw",
+                occurred_at=old,
+                created_at=old,
+                deprecated_at=None,
+            )
+        )
+
+        stats_a = run_gc(mem_a, now=now)
+        assert stats_a.rejected_candidates_deleted == 1
+        assert stats_a.deprecated_atoms_deleted == 1
+        assert stats_a.orphan_raw_events_deleted == 3
+        assert mem_a.get("legacy") is None
+        assert mem_b.get("legacy") is not None
+        assert stats_a.journal_rows_deleted == 1
+
+        # ns_b must remain completely untouched.
+        assert mem_b.get_raw("shared-raw") is not None
+        assert mem_b.get_candidate("shared-cand") is not None
+        assert mem_b.get_atom("shared-dep-atom") is not None
+        assert mem_b.get_atom("b-live-atom") is not None
+        assert len(mem_b.list_journal(limit=10)) == 1
+
+        # Running GC in ns_b keeps shared-raw because b-live-atom references it.
+        stats_b = run_gc(mem_b, now=now)
+        assert stats_b.rejected_candidates_deleted == 1
+        assert stats_b.deprecated_atoms_deleted == 1
+        assert stats_b.orphan_raw_events_deleted == 0
+        assert mem_b.get_raw("ep-quote") and mem_b.get_raw("ep-list")
+        assert stats_b.journal_rows_deleted == 1
+        assert mem_b.get_raw("shared-raw") is not None
+    finally:
+        be_a.purge_namespace()
+        be_b.purge_namespace()
+        be_a.close()
+        be_b.close()

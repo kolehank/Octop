@@ -2,11 +2,11 @@
 
 **English** · [中文](integrations_CN.md)
 
-Host integration, adapters, and validation for the current OpenClaw/Hermes implementations.
+Host integration, adapters, and validation for OpenClaw, Hermes, and the terminal client installer.
 See the [README](../README.md), [CONTRIBUTING](../CONTRIBUTING.md), and [documentation index](README.md)
 for core APIs, development, and navigation.
 
-Read by task: [Python hosts](#python-hosts) · [JSON-RPC bridge](#json-rpc-bridge) · [OpenClaw](#openclaw) ·
+Read by task: [Python hosts](#python-hosts) · [JSON-RPC bridge](#json-rpc-bridge) · [Terminal clients](#terminal-clients) · [OpenClaw](#openclaw) ·
 [Hermes](#hermes) · [Troubleshooting](#shared-verification-and-troubleshooting) ·
 [Existing installations](#renaming-and-migrating-existing-installations).
 
@@ -90,6 +90,46 @@ Batching and durable progress share the [Runtime contract](agent/PROJECT_MAP.md#
 Use Python 3.12+ and SQLite with FTS5. Host requirements follow the
 [OpenClaw manifest](../plugins/openclaw/octopmemory/package.json) and Hermes provider contract.
 Hermes needs v0.10.0+ with `MemoryProvider`; installation instructions are not acceptance of every later host version.
+
+## Terminal clients
+
+`plugins/harness` installs recall and capture hooks for Claude Code, Codex, Cursor, Kiro, and DSH. The distribution name is `octop-memory-harness`. Each terminal installation calls the memory MCP endpoint with its own space token. It does not open a local memory database and does not embed a credential in the repository.
+
+The one-line installers use the published `main` branch. Use a local checkout to try installer changes before publication.
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TencentCloud/octop-memory/main/plugins/harness/install.sh \
+  | sh -s -- --url https://<memory-host>/mcp/ --token "$OCTOP_TOKEN"
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/TencentCloud/octop-memory/main/plugins/harness/install.ps1 -OutFile install.ps1
+.\install.ps1 -Url https://<memory-host>/mcp/ -Token $env:OCTOP_TOKEN
+```
+
+The script tries `uvx`, then `pipx`, then a temporary virtualenv. A manual install is `pip install octop-memory-harness` (or `pip install ./plugins/harness` from a checkout) followed by `octop-memory-harness install --url ... --token ...`.
+
+- Select one installation per token, for example `--terminals codex`. Issue another token for a second installation in the same space.
+- `--project <dir>` registers one repository. Hook scripts and the token file stay in the user directory.
+- `octop-memory-harness uninstall` removes this installer's registrations and files.
+
+Stop hooks pass new transcript bytes to a local parser, which calls `memory_capture(events=...)`. The server does not parse the transcript. The saved byte offset advances only after a successful capture. DSH loads the native plugin `dsh-octop-memory` (`dsh.engines.dsh` at least `0.2.0`) instead of the hook bridge.
+
+The Codex installer also exposes `memory_get` and `memory_save` through Streamable HTTP MCP. Recall hits include a `path` that `memory_get` can open. A local header helper reads the token from the hook configuration. Set `OCTOP_CODEX_READ_ONLY=1` for a read-only token to expose only `memory_get` and disable capture. After installation, restart the MCP connection in Settings, check `/mcp`, and review the hooks in Settings or with `/hooks` in the CLI.
+
+With a writable token, set `OCTOP_CODEX_EXTRACTION=codex` at install time to use the current Codex chat model. After capture, Stop requests one continuation for a turn with stored user evidence. The model may use `memory_propose` to submit a single batch of up to three independently updateable facts, each with a standalone assertion and its own event ID and exact evidence quote. This uses Codex model quota. `memory_save` remains an explicit durable write. Choose `OCTOP_CODEX_EXTRACTION=server` to restore server extraction. Both the installer and server must support proposals.
+
+For a Codex terminal using an Octop-hosted model, choose a model on its read/write token in Shared Memory and run the generated setup prompt. The installer sets `OCTOP_CODEX_EXTRACTION=octop` and `OCTOP_CODEX_REVIEW_URL` to the Octop review endpoint (HTTPS or loopback). The Stop hook queues evidence IDs, the selected model reviews only this token’s captured user messages, and sends each assertion with a separate exact evidence quote. The provider credential stays in Octop.
+
+Both review modes classify each clause by intent and duration. A standing request phrased as a question can qualify. Temporary instructions and information requests are skipped. Codex looks up matching records with `memory_codex_related`; delegated review includes them with the verified evidence. A new fact enters review. A repetition appends evidence to the existing record. An explicit change to the same property and scope supersedes the confirmed value and retains its history. An uncertain change goes to review.
+
+The Memory overview shows when Codex delivered a user message, when the review turn finished without a recorded proposal, or how many candidates it submitted. Older hooks can show delivery and submitted candidates. A confirmed zero-proposal result requires a completion receipt from the updated hook. Server extraction has its own timestamp and result.
+
+Host directories, the `config.json` shape, and the page that can be handed to an assistant are in [plugins/harness/README.md](../plugins/harness/README.md) and [AI-SETUP.md](../plugins/harness/AI-SETUP.md).
 
 ## OpenClaw
 
@@ -264,12 +304,35 @@ and `topics/*.md`/`projects/*.md`. Custom allowlists use safe relative Markdown 
 Hits are SQLite index snapshots, even with PG memory; file indexing is not completed semantic document review.
 Migration uses core CLI `portable list-sources / pack / adopt / doctor`; exported `.hmpkg` contains memory and must not be committed.
 
+## Upgrading the raw search index
+
+Run the new CLI during the host upgrade, before resuming writers. Use the same database settings as the host.
+
+```bash
+octop-memory --backend sqlite --db "$MEMORY_DB" --namespace "$AGENT_NAMESPACE" db upgrade-index
+octop-memory --backend postgres --dsn "$MEMORY_DSN" db upgrade-index
+```
+
+Run once per SQLite file **and namespace**, or once per PostgreSQL database for all namespaces.
+SQLite holds the file's writer lock while rebuilding. Stop older SQLite processes before the upgrade
+and restart them with the new library, since the new triggers require its SQL functions.
+PostgreSQL blocks writes to the shared raw event table while building its GIN index.
+A failed rebuild rolls back and the same command can be retried. A repeat after success reports `already_current`.
+
+Fresh stores start with an empty current index. Opening an older store or searching it leaves the historical
+index pending. Capture, automatic atom recall and original path reads continue. Explicit `memory_search`
+returns available hits with a `warning` containing the upgrade command. With zero hits, `empty_reason`
+also carries the hint. After the upgrade commits, the next search can use captured turns, including those
+written while the upgrade was pending.
+
 ## Modifying adapters
 
 Put shared behavior in `application/`; host adapters only translate hook/tool contracts.
 Current adapters expose `memory_search(query, maxResults?, minScore?, corpus?)` and
 `memory_get(path, from?, lines?, corpus?)`. Search returns `hits[]`, reads return `path/excerpt`;
 follow the actual tool schema for corpus and fields.
+Raw events match and rank using text captions. Serialized image blocks and standalone image placeholders are excluded.
+Reading a raw virtual path through Memory returns the original evidence.
 
 Hermes `initialize` accepts `hermes_home`; provider methods and manifest event hooks are separate interfaces.
 `sync_turn` captures in the background, `prefetch` recalls synchronously, and `queue_prefetch` is currently a no-op.
@@ -317,13 +380,17 @@ For previous installations, stop hosts and all database writers, back up configu
 - SQLite structure/namespaces, internal `hm_*` tables, `harness-checkpoint-v1` encoding, and `.hmpkg` remain unchanged by the rename.
   Continue with an explicit db_path or stop, back up, and move the complete data directory. Do not copy a live .sqlite alone and omit WAL.
   Move Chroma directories or configure their locations explicitly as well.
-- The shared PG schema is `octop_memory`. Keep the existing DSN; after backup, shutdown, and confirmation the new schema is absent,
-  have the database owner verify the old schema's actual name, then run
-  `ALTER SCHEMA "<actual_previous_schema>" RENAME TO octop_memory;` after replacing the placeholder.
-  If both schemas exist, reconcile/merge explicitly rather than overwriting one. The default DSN database name is also octop_memory,
-  but renaming the database is unnecessary: set `OCTOP_MEMORY_DSN` to use the old database.
+- The shared PG schema is `octop_memory`; 0.9.6 to 0.9.11 used `harness_memory`. Keep the existing DSN and do not rename schemas:
+  stop every 0.9.x writer first, then upgrade. Opening a namespace whose `octop_memory` rows are still empty copies its old rows and
+  `{ns}:` meta keys automatically; `harness_memory` itself is never changed. A namespace that already has new rows is not merged
+  automatically: `Memory.legacy_schema_status()` reports it, and `Memory.merge_legacy_schema()` previews (default) or merges it,
+  skipping rows whose keys exist. Similar entities or branches may then appear twice. Call both on the host's already-open `Memory`,
+  because constructing a new instance may itself run the automatic copy. Purging a namespace also discards its old rows for good
+  (the marker lives in `octop_memory.meta`, so dropping the whole `octop_memory` schema forgets it). `legacy_grew` in the status is the
+  per-table net growth of old rows since the copy, i.e. a 0.9.x writer kept writing; those rows are not merged.
+  The default DSN database name is also octop_memory, but renaming the database is unnecessary: set `OCTOP_MEMORY_DSN` to use the old one.
 - Portable agent scans default to `~/.octop/agents/*/memory.sqlite` and `~/.octop-harness/*/memory.sqlite`.
   Old directories are no longer discovered automatically. Move them or pass
   `list_sources(extra_paths=[("agent", "/path/to/previous/*/memory.sqlite")])` explicitly from Python.
-- New defaults do not discover old paths/schemas and installing the package does not move data automatically.
-  Finish migration before starting the new installation.
+- New defaults do not discover old SQLite paths, Chroma directories or configuration, and installing the package moves no files.
+  Finish moving those before starting the new installation. The PG schema is the exception described above: it is copied per namespace on open.

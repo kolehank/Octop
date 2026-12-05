@@ -182,7 +182,8 @@ def storage_spec_previewable(spec: Any) -> bool:
     """
     if not isinstance(spec, dict):
         return True
-    if str(spec.get("type") or "").lower() == "opensandbox":
+    kind = str(spec.get("type") or "").lower()
+    if kind == "opensandbox":
         if "previewable" in spec:
             return bool(spec["previewable"])
         return False

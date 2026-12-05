@@ -68,7 +68,13 @@ SQLITE_ARCHIVEDIR="${SQLITE_ARCHIVEDIR:-}"
 # 降级到有 2014 档的版本。首版组合参考 kylin-fix/麒麟部署修复说明.md 实测记录,
 # 按当前锁定树重新核对。
 #
-# ⚠️ uv.lock 中下列包升级时需复核本表:确认新版是否已有 2014 档 wheel(有则可
+# ⚠️ 2026-11-16 起 legacy 主路径 = 根包 pyproject 的 deploy-legacy extras 白名单
+# (--no-all-extras --extra deploy-legacy,重链在解析期整链排除);本表退为双保险
+# (替换钉版)与 LEGACY_EXCLUDE(整包剔除,兜底 extras 声明漂移)。上游给 harness
+# 加新 feature extra 且其依赖无 2014 档轮子时:在 deploy-legacy 白名单不收它,
+# 并复核本表是否需要新增钉版。CI 闸门在 legacy 包出现高基线 wheel 时硬失败。
+#
+# uv.lock 中下列包升级时需复核本表:确认新版是否已有 2014 档 wheel(有则可
 # 移出表),以及替换版本与依赖约束是否仍兼容(pyproject 下限、上游 wheel 互相
 # 依赖)。CI 闸门会在 legacy 包出现无 2014 档 wheel 时硬失败。
 #
@@ -91,6 +97,10 @@ LEGACY_PINNED=(
 )
 
 # legacy 从清单中**整包剔除**的依赖(不下载、不装):
+#   ⚠️ 2026-11-16 起 extras 白名单是主路径:offline_bundle.sh 在 legacy 导出时用
+#   --no-extra bedrock/object-storage/desktop/remote-backends 整链排除,本表退为
+#   双保险(extras 表与 pyproject 不同步时兜底)。上游给 harness 加新 extra 时
+#   若带无 2014 档轮子的依赖,需在导出 flags 与本表两处同步。
 #   deepagents-backends 0.x 所有版本硬性要求 psycopg>=3.3.2,与上表 psycopg 3.2.13
 #   死锁;它只服务 remote COS/S3/Postgres 后端(harness extra 'remote-backends'),
 #   SQLite 默认模式与 octop 自己的存储后端都不 import 它,剔除无影响。
@@ -100,6 +110,16 @@ LEGACY_PINNED=(
 LEGACY_EXCLUDE=(
     "deepagents-backends"
     "langchain-aws"
+    # 云存储 SDK 无 manylinux2014 轮子(crcmod 仅源码包);legacy 内网不用云存储后端,
+    # 配置 OSS/OBS/阿里云/腾讯 COS 后端会在 legacy 安装上报 ImportError——按需自装
+    "oss2"
+    "esdk-obs-python"
+    "aliyun-python-sdk-core"
+    "crcmod"
+    "cos-python-sdk-v5"
+    # 桌面键鼠控制链(pynput→evdev)无 2014 档轮子;legacy 无头部署不用
+    "pynput"
+    "evdev"
 )
 
 OUT="$REPO_ROOT/dist/offline"
@@ -116,10 +136,10 @@ fi
 
 # ---- 0.5) 前端构建 + 5 个主包 wheel(变体无关,只做一次) ----------------------
 echo "[offline_bundle] Building dashboard frontend..."
-(cd dashboard && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=2048" npm run build)
+(cd dashboard && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=4096" npm run build)
 
 echo "[offline_bundle] Building bigscreen frontend..."
-(cd bigscreen && npm ci && NODE_ENV=production npm run build)
+(cd bigscreen && npm ci && NODE_ENV=production NODE_OPTIONS="--max-old-space-size=4096" npm run build)
 
 echo "[offline_bundle] Building 5 wheels (octop + harness/gateway/memory/browser)..."
 WHEEL_CACHE="$REPO_ROOT/.offline-wheels"
@@ -165,16 +185,41 @@ build_variant() {
     done
 
     # ---- 导出锁定树的第三方依赖清单 ------------------------------------------
-    uv export --frozen --no-dev --no-hashes --no-emit-project \
-        --no-emit-package octop-harness --no-emit-package octop-gateway \
-        --no-emit-package octop-memory --no-emit-package octop-browser \
-        --format requirements-txt -o "$out_dir/requirements-third-party.txt"
+    # standard:全量(根包主 deps 已带 harness 轻粒度 extras;重链走 octop 的
+    #   deploy-full extra,Docker/Dockerfile 与 standard 构建机 uv sync 显式带)。
+    # legacy:--no-all-extras --extra deploy-legacy 白名单解析 —— 根包 pyproject
+    #   的 deploy-legacy extra 只带 harness 轻粒度 extras(web-search-all/docker/
+    #   observability/acp),云存储 SDK 链(object-storage)/Bedrock(bedrock)/
+    #   remote COS/S3/PG 后端(remote-backends)/键鼠控制(desktop)整链不进树。
+    #   uv 的 export extras 只作用于根包,所以白名单必须声明在根包 pyproject
+    #   (harness 自身 extras 无法被 export flags 排除)。
+    #   LEGACY_PINNED/LEGACY_EXCLUDE 表保留为双保险(extras 声明与 pyproject
+    #   漂移时兜底)。
+    EXPORT_FLAGS=(--frozen --no-dev --no-hashes --no-emit-project
+        --no-emit-package octop-harness --no-emit-package octop-gateway
+        --no-emit-package octop-memory --no-emit-package octop-browser
+        --format requirements-txt)
+    if [ "$variant" = "legacy" ]; then
+        uv export "${EXPORT_FLAGS[@]}" --no-all-extras --extra deploy-legacy \
+            -o "$out_dir/requirements-third-party.txt"
+        echo "[offline_bundle] [legacy] extras whitelist: --no-all-extras --extra deploy-legacy (heavy chains excluded at resolution)"
+    else
+        # standard:默认导出只含根包主 deps(harness 轻粒度 extras);重链
+        # (云存储 SDK/Bedrock/remote-backends/键鼠/tos)由 deploy-full extra
+        # 补齐,保持与 v1.2.0(harness[all])同等能力。
+        uv export "${EXPORT_FLAGS[@]}" --extra deploy-full \
+            -o "$out_dir/requirements-third-party.txt"
+    fi
     # 过滤跨平台 marker 行:Windows-only(pywin32)、Python>3.13(audioop-lts)等
     # 在目标(cp312/linux)下不可装,pip download 又不吃 marker 会整体失败。
     python3 - "$out_dir/requirements-third-party.txt" <<'FILTER'
 import re, sys
 p = sys.argv[1]
 lines = open(p).read().splitlines()
+# 云存储 SDK 链(oss2/华为 OBS/阿里云/crcmod/腾讯 COS)在 offline 内网包里无意义,
+# 且其传递依赖在部分 tier 缺轮子会造成 wheelhouse 不一致——整链排除。
+# pynput→evdev(键鼠控制)在 offline 无头部署无意义,且 evdev 无 cp312 manylinux 轮子
+EXCLUDE = {"oss2", "esdk-obs-python", "aliyun-python-sdk-core", "crcmod", "cos-python-sdk-v5", "pynput", "evdev"}
 out = []
 skip = False
 for line in lines:
@@ -185,6 +230,9 @@ for line in lines:
         m = re.search(r"python_full_version >= '3\.1[3-9]|3\.[2-9]\d", marker)
         if m:
             continue
+    m = re.match(r"^([A-Za-z0-9_.-]+)[=~<>!]", line)
+    if m and m.group(1).lower().replace("_", "-") in EXCLUDE:
+        continue
     out.append(line)
 open(p, "w").write("\n".join(out) + "\n")
 print(f"filtered to {sum(1 for l in out if l and not l.startswith('#'))} lines")
@@ -306,6 +354,9 @@ DROP
         round=$((round + 1))
         [ "$round" -gt 20 ] && { echo "[offline_bundle] [$variant] ERROR: 剔除重试超过 20 轮,中止" >&2; break; }
     done
+    # 零剔除(所有包首轮全解析成功)时 .dropped.txt 不存在,下游一致性比对
+    # 无条件读取它——先 touch 保证恒存在(空文件=无剔除)。
+    touch "$out_dir/.dropped.txt"
 
     # ---- 1.5) 被剔除包补装 --------------------------------------------------------
     # 剔除只是把它们移出**依赖解析**(它们的传递依赖是解析失败根源,如 crcmod);
@@ -406,13 +457,67 @@ print(" ".join(missing))
     fi
     rm -f "$out_dir/.dropped.txt"
 
+    # ---- 去重:多轮下载会把同一包不同版本都落盘(如 omegaconf 2.3.1+2.4.0),
+    # pip install --no-index 遇到同包双版本会 ResolutionImpossible。保留最新版,
+    # 旧版 wheel 删除(SHA256SUMS 在打包后才生成,不影响)。
+    echo "[offline_bundle] [$variant] dedup same-name wheels..."
+    "$PY312/bin/python" -m pip install -q packaging 2>/dev/null || true
+    "$PY312/bin/python" - "$out_dir" <<'DEDUP'
+import glob, re, sys, os, subprocess
+
+# packaging 可能缺失(offline runner 最小环境):用 pip 自带的 vendored 版本。
+try:
+    from packaging.version import Version, InvalidVersion
+except ImportError:
+    # fallback: 简单的整数点分比较(覆盖多数 wheel 版本)
+    import functools
+    def _parse(s: str):
+        parts = []
+        for seg in re.split(r"[.+-]", s):
+            if seg.isdigit():
+                parts.append((int(seg), 0))
+            else:
+                parts.append((0, 1))
+        return parts
+    def Version(s):
+        return _parse(s)
+    def InvalidVersion(s):
+        return None
+
+out = sys.argv[1]
+by_name: dict[str, list[tuple[object, str]]] = {}
+for whl in glob.glob(os.path.join(out, "*.whl")):
+    stem = os.path.basename(whl)[:-4]
+    parts = stem.split("-")
+    if len(parts) < 2:
+        continue
+    name = parts[0].lower().replace("_", "-")
+    try:
+        ver = Version(parts[1])
+    except Exception:
+        ver = Version("0")
+        err = None
+    by_name.setdefault(name, []).append((ver, whl))
+removed = 0
+for name, items in by_name.items():
+    if len(items) < 2:
+        continue
+    items.sort(key=lambda t: t[0])
+    for _, whl in items[:-1]:
+        os.remove(whl)
+        removed += 1
+if removed:
+    print(f"[offline_bundle] removed {removed} duplicate wheel(s)")
+DEDUP
+
     # ---- 打包 + 校验和 --------------------------------------------------------
     echo "[offline_bundle] [$variant] Packing + checksums..."
     local total
-    total=$(ls "$out_dir"/*.whl "$out_dir"/*.tar.gz 2>/dev/null | wc -l)
+    # pipefail 下 ls 对无匹配 glob 返回 2 会炸掉 set -e;零 sdist(全 wheel 命中)时 *.tar.gz 无匹配是常态
+    total=$(ls "$out_dir"/*.whl "$out_dir"/*.tar.gz 2>/dev/null | wc -l || true)
     ( cd dist && tar -czf "agentbuddy-offline-$name_suffix-$PYTAG.tar.gz" "$(basename "$out_dir")/" )
-    ( cd "$out_dir" && sha256sum ./*.whl ./*.tar.gz requirements-third-party.txt > "../SHA256SUMS-$variant.txt" 2>/dev/null \
-      || sha256sum ./* > "../SHA256SUMS-$variant.txt" )
+    # find 限定顶层普通文件:兼容"无 sdist(全 wheel)"与"含 sqlite3/ 目录"两种形态
+    ( cd "$out_dir" && find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > "../SHA256SUMS-$variant.txt" )
     echo "[offline_bundle] [$variant] Done: $total artifacts"
 }
 

@@ -43,10 +43,22 @@ Remove obsolete descriptions after a fix, or retain a short Resolved note with i
   other processes, configurations, and host control-plane connections. Long transactions occupy the business pool;
   saturation waits for a bounded time, then errors rather than growing indefinitely. CI/release uses dedicated PG;
   a local environment skipping unavailable services is not PG acceptance.
-- `run_gc()` retention currently supports SQLite only; PG returns empty statistics. This is an existing capability gap.
+- `run_gc()` retention supports both SQLite and PostgreSQL through `MemoryBackend` retention methods.
   Row deletion, checkpoint retention, and physical reclamation are different operations; none proves a host schedules them automatically.
-- Checkpoint pruning and content deduplication/expansion support SQLite only. PG explicitly rejects these paths and uses its original
-  saver. Do not equate PG vacuum with checkpoint retention; see [checkpoint maintenance](../../CONTRIBUTING.md#checkpoint-maintenance).
+- PostgreSQL checkpoint retention requires a caller-verified thread ID. To apply, callers must pause execution,
+  resumes and forks for that thread across all hosts. A transaction-level writer reservation cannot see a graph
+  that has read a checkpoint but has yet to write. Scheduled retention skips the shared tables. Threads with
+  persistent or unrecognized subgraph streams are preserved. Ordinary VACUUM makes deleted space reusable.
+  Field deduplication and expansion apply to SQLite files.
+- Memory written by 0.9.6 to 0.9.11 sits in PG schema `harness_memory`. A namespace still empty in `octop_memory` is copied on open;
+  one that already has new rows is only merged through `Memory.merge_legacy_schema()`, which skips rows whose keys exist and can leave
+  similar entities or branches twice. The old schema is never changed or dropped. SQLite never used it and rejects the merge.
+  The per-namespace lock does not stop ordinary writes: a new-version writer in another process during the automatic copy ends up
+  merged, and 0.9.x writers after the copy are only reported (`legacy_grew`, net growth per table; one-for-one replacement is not
+  detected). Dropping the whole `octop_memory` schema loses the migration and purge markers, so old rows would be copied again.
+  A merge into a table with a deferrable unique constraint is refused (`unsupported`): `ON CONFLICT` cannot use it.
+- The older per-namespace-schema migration (`_migrate_legacy_schema`) relies on the connection's implicit transaction; with
+  `autocommit=True` a failure part-way can leave a partial copy. The pre-1.0 shared-schema copy uses an explicit transaction.
 - Without PostgreSQL `btree_gin`, indexes fall back to plain GIN. Namespace filtering stays correct but performance isolation weakens.
   Shared checkpoint maintenance needs database-wide scope checks; even ordinary VACUUM cannot promise no lock waits.
 - Some SQLite runtimes report `attempt to write a readonly database` during read-only FTS checks.
@@ -75,8 +87,15 @@ Remove obsolete descriptions after a fix, or retain a short Resolved note with i
 
 ## Retrieval quality and validation
 
-- Atom-only injection removes raw/page fallback, not low-value or off-topic atoms already promoted. Relevance admission,
-  independent durable-value checks, and negative-query evaluation remain follow-up work. No additional model call is introduced.
+- An unseen spelling can leave only a global topic match. Short overlapping terms may match the correct project but the wrong property. Widely paraphrased questions can still return no answer. The checked-in entity replay measures these separately.
+
+- Field rules cover file size limits, log/backup retention, weekly/monthly document formats, phone numbers and email addresses. Unrecognized fields use topical recall. Supported fields may abstain on unusual units, roles or values appearing only in a quote. Generated search phrases are optional indexing hints. Their quality depends on the extractor. The frozen replay uses legacy atoms and is a development regression set. Large concurrent workloads and real-world paraphrase coverage remain unmeasured.
+- Background entity review compares up to 32 same-type names sharing the initial normalized character for each owner reviewed. It can miss other spellings or owners with no live atoms. Findings cite evidence and require human resolution. An old assertion with internally consistent but incorrect source labels can escape detection.
+- PostgreSQL also matches Chinese substrings in legacy unsegmented atom text. The synthetic replay exercises this path but does not measure large-namespace latency under concurrent load.
+
+- Atom-only injection can return off-topic atoms. The optional [coverage floor](PROJECT_MAP.md#recall-threshold-and-result-limits)
+  uses lexical overlap. A low floor can admit a wrong port on a shared word, and a high floor can miss a
+  paraphrase. Independent durable-value checks and workload-specific negative-query evaluation remain follow-up work.
 - Hermes captures raw without automatic extraction; its prefetch stays empty until canonical atoms exist through save or promotion.
 - Machine load affects recall wall-clock budgets. Distinguish scheduling jitter from actual retrieval regressions when investigating timeouts.
 - Chroma/Qdrant adapters currently have fake/mock coverage, not real vector-backend acceptance.

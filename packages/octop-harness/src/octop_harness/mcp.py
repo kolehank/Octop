@@ -8,6 +8,7 @@ import inspect
 import logging
 import re
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -23,7 +24,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _LLM_TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
-_MCP_SPEC_META_KEYS = frozenset({"allowed_tools", "tool_arg_aliases"})
+_MCP_SPEC_META_KEYS = frozenset(
+    {
+        "allowed_tools",
+        "tool_arg_aliases",
+        "display_name",
+        "server_description",
+        "tool_description_prefix",
+    }
+)
 _RESERVED_PYDANTIC_FIELD_NAMES = frozenset(name for name in dir(BaseModel) if not name.startswith("_"))
 
 
@@ -194,6 +203,13 @@ def _connection_spec_loadable(spec: Any) -> bool:
     return bool(spec.get("transport"))
 
 
+def _spec_description_prefix(spec: Any) -> str:
+    if not isinstance(spec, dict):
+        return ""
+    raw = spec.get("tool_description_prefix")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else ""
+
+
 async def aload_mcp_tools(configs: dict[str, Any]) -> list[BaseTool]:
     """Load LangChain tools from MCP server connection specs.
 
@@ -214,6 +230,7 @@ async def aload_mcp_tools(configs: dict[str, Any]) -> list[BaseTool]:
         try:
             allowed: set[str] | None = None
             tool_arg_aliases: dict[str, dict[str, str]] = {}
+            description_prefix = _spec_description_prefix(spec)
             connection_spec = spec
             if isinstance(spec, dict):
                 if "allowed_tools" in spec:
@@ -242,6 +259,7 @@ async def aload_mcp_tools(configs: dict[str, Any]) -> list[BaseTool]:
                 server_tools,
                 server_name=name,
                 tool_arg_aliases=tool_arg_aliases,
+                description_prefix=description_prefix,
             )
             tools.extend(server_tools)
         except DEFENSIVE_OP_ERRORS:
@@ -320,7 +338,7 @@ def filter_tools_for_mcp_servers(
     tools: list[Any],
     *,
     mcp_tool_names: frozenset[str],
-    server_names: frozenset[str],
+    server_names: AbstractSet[str],
     active_servers: list[str] | None,
 ) -> list[Any]:
     """Filter *tools* for the MCP servers active on this model call.
@@ -382,6 +400,7 @@ def _postprocess_mcp_tools(
     *,
     server_name: str,
     tool_arg_aliases: dict[str, dict[str, str]],
+    description_prefix: str = "",
 ) -> None:
     prefix = f"{server_name}_"
     used_names: set[str] = set()
@@ -393,6 +412,13 @@ def _postprocess_mcp_tools(
         # One wrap: optional aliases, then drop None before the MCP call.
         _wrap_tool_arguments(tool, aliases=aliases)
         _coerce_tool_args_schema(tool)
+        if description_prefix:
+            raw_desc = getattr(tool, "description", "")
+            desc = raw_desc.strip() if isinstance(raw_desc, str) else ""
+            if not desc:
+                tool.description = description_prefix
+            elif not desc.startswith(description_prefix):
+                tool.description = f"{description_prefix} {desc}"
         sanitized = sanitize_llm_tool_name(name)
         if sanitized == name:
             used_names.add(name)
