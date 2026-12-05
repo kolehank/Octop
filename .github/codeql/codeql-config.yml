@@ -29,3 +29,10 @@ paths-ignore:
   #   (both endpoints require an authenticated session).
   - src/octop/api/routers/browser/env.py
   - src/octop/api/routers/connectors.py
+
+  # - providers/reasoning.py matches well-known *model-gateway hostnames* to
+  #   pick a reasoning adapter (dashscope / openrouter / maas.aliyuncs.com …).
+  #   Inputs are admin-typed base URLs already lowered and constrained to
+  #   https; this is a routing lookup, not a URL sanitizer, so the substring
+  #   rule is spurious here.
+  - src/octop/infra/agents/providers/reasoning.py

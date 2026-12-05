@@ -24,7 +24,7 @@ from octop.infra.db.repos.settings import SettingsRepo
 def store(
     tmp_path: Path,
 ) -> tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo]:
-    db = SqlitePool(tmp_path / "agentbuddy.db")
+    db = SqlitePool(tmp_path / "octop.db")
     run_migrations(db)
     settings = SettingsRepo(db)
     secrets = SecretRepo(db)
@@ -45,20 +45,24 @@ def _provider(
     api_key: str | None = None,
     image_enabled: bool = True,
     video_enabled: bool = True,
+    three_d_enabled: bool = False,
+    three_d_model: str | None = None,
 ) -> MediaProviderUpdate:
     defaults = {
         "volcengine": (
             "https://ark.cn-beijing.volces.com/api/v3",
             "seedream-test",
             "seedance-test",
+            "",
         ),
         "dashscope": (
             "https://dashscope.aliyuncs.com/api/v1",
             "wan-image-test",
             "wan-video-test",
+            "",
         ),
     }
-    base_url, image_model, video_model = defaults[provider]
+    base_url, image_model, video_model, default_3d = defaults[provider]
     return MediaProviderUpdate(
         id=provider_id,
         provider=provider,  # type: ignore[arg-type]
@@ -67,8 +71,10 @@ def _provider(
         base_url=base_url,
         image_enabled=image_enabled,
         video_enabled=video_enabled,
+        three_d_enabled=three_d_enabled,
         image_model=image_model,
         video_model=video_model,
+        three_d_model=default_3d if three_d_model is None else three_d_model,
         api_key=api_key,
     )
 

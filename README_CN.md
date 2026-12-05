@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://www.python.org/downloads/"><img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-blue?logo=python&logoColor=white" /></a>
   <a href="https://github.com/TencentCloud/Octop/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green" /></a>
-  <a href="https://github.com/TencentCloud/Octop/releases"><img alt="Version" src="https://img.shields.io/badge/version-1.0.3b5-orange" /></a>
+  <a href="https://github.com/TencentCloud/Octop/releases"><img alt="Version" src="https://img.shields.io/badge/version-1.0.3b9-orange" /></a>
   <a href="https://pypi.org/project/octop/"><img src="https://img.shields.io/pypi/v/octop" alt="PyPI" /></a>
   <a href="https://github.com/astral-sh/ruff"><img alt="Code Style: Ruff" src="https://img.shields.io/badge/code%20style-ruff-000000?logo=ruff&logoColor=white" /></a>
   <a href="about:blank"><img alt="Discord" src="https://img.shields.io/badge/Discord-%E5%8A%A0%E5%85%A5-5865F2?logo=discord&logoColor=white" /></a>
@@ -114,7 +114,7 @@
 - 工作区后端（专家文件）：本地磁盘、Docker 沙箱、PostgreSQL、COS/S3 及其他远程存储 — 与控制面数据库分离
 
 ### 通道与自动化
-- IM 通道：飞书、钉钉、QQ、微信、企业微信等
+- IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord、Slack、WhatsApp 等
 - 主动定时任务，支持自然语言和斜杠命令触发
 - Web UI、IM、定时任务共用同一套消息处理链路
 
@@ -154,15 +154,17 @@
 - [x] **资源共享池** — 构建技能 / 子智能体共享池，用户在创建专家时可直接取用，无需从零搭建。
 - [x] **专家共享** — 支持用户将自有专家共享给其他用户使用，沉淀优秀配置、避免重复造轮子。
 - [x] **PC 端客户端** — Windows / macOS / Linux 原生桌面应用已发布，可与 Web 控制台、IM 通道并行使用。
+- [x] **插件市场** — 已上线官网 [octop.cloud](https://octop.cloud)，可在 Octop 内发现、安装与更新第三方插件。
 
 **进行中**
 - [ ] **AgentTeams** *（Beta）* — 支持协调者自主调度、编排多位专家，协同完成复杂多步骤任务。
 - [ ] **移动端客户端** *（内测中）* — 原生移动端应用，目前处于内部测试阶段。
+- [ ] **Managed Agents** *（Beta）* — 已通过托管专家落地，进入 Beta：平台托管 Agent 生命周期（开通、伸缩与运维），无需自行维护完整自托管栈。
+- [ ] **云边端一体** *（内测中）* — 云端大脑管控本地手脚：本地运行 Octop 作为执行端，由云端统一调度与管控。
 
 **规划中**
 - [ ] **浏览器与终端能力补全** — 增强浏览器技能*录制*（把操作流程录制为可复用技能），并完善终端 AI 助手能力。
 - [ ] **自进化能力** — 将日常对话自动沉淀为技能，让助手随使用不断成长。
-- [ ] **Managed Agents** — 平台托管的 Agent 生命周期（开通、伸缩与运维），无需自行维护完整自托管栈。
 - [ ] **Project** — 以项目为边界组织 Agent、文件与会话，围绕同一目标协作。
 - [ ] **云边端一体** — 本地运行政务伙伴，同时可将选定任务调度到云端执行：轻量工作留在本地，重活按需上云。
 - [ ] **插件市场** — 搭建插件市场，支持在内发现、安装与更新第三方插件。
@@ -555,6 +557,8 @@ cd dashboard && npx tsc -b
 详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 🔗 相关项目
+
+### 官方项目
 
 | 项目 | 描述 |
 |------|------|

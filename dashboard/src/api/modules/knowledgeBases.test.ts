@@ -8,7 +8,7 @@ const { request, requestUpload } = vi.hoisted(() => ({
 vi.mock("../request", () => ({
   request,
   requestUpload,
-  bridgeAgentHeaders: () => ({}),
+  bridgeAgentHeaders: () => undefined,
 }));
 
 import { knowledgeBasesApi } from "./knowledgeBases";
@@ -27,7 +27,7 @@ describe("knowledgeBasesApi", () => {
     knowledgeBasesApi.activateOnnx("BAAI/bge-small-zh-v1.5");
 
     expect(request).toHaveBeenNthCalledWith(1, "/knowledge-bases/capability", {
-      headers: {},
+      headers: undefined,
     });
     expect(request).toHaveBeenNthCalledWith(2, "/knowledge-bases/feature", {
       method: "PUT",
@@ -53,6 +53,22 @@ describe("knowledgeBasesApi", () => {
         body: JSON.stringify({ model: "BAAI/bge-small-zh-v1.5" }),
       },
     );
+  });
+
+  it("saves chunking and retrieval settings without changing the feature toggle", () => {
+    const settings = {
+      chunk_size: 1000,
+      chunk_overlap: 0,
+      retrieval_k: 5,
+      context_char_budget: 4000,
+    };
+
+    knowledgeBasesApi.setAdvancedSettings(settings);
+
+    expect(request).toHaveBeenCalledWith("/knowledge-bases/advanced-settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    });
   });
 
   it("requests the full ONNX catalog when expanding embedding options", () => {

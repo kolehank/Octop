@@ -1,3 +1,5 @@
+import { legacyCarePaths, memoryPaths } from "../routes/memoryPaths";
+
 /** Client-side helpers mirroring backend ``user_has_permission``. */
 
 export type PermissionHolder = {
@@ -25,6 +27,7 @@ export const PERM = {
     "agent_plugins",
     "mbti",
     "memory",
+    "memory_defaults",
   ],
   channels: ["channels"],
   connectors: ["connector_enabled", "connector_builtin", "connector_custom"],
@@ -33,9 +36,10 @@ export const PERM = {
   knowledgeSettings: ["knowledge_settings"],
   knowledgeBasesPage: ["knowledge_bases", "knowledge_settings"],
   bridge: ["bridge"],
-  workbench: ["browser", "terminal"],
+  workbench: ["browser", "terminal", "cloud"],
   browser: ["browser"],
   terminal: ["terminal"],
+  cloud: ["cloud"],
   desktop: ["desktop"],
   mobile: ["mobile"],
   usersPage: [
@@ -58,6 +62,7 @@ export const PERM = {
     "search",
   ],
   storage: ["storage_backends"],
+  memoryDefaults: ["memory_defaults"],
   plugins: ["plugins", "plugin_market"],
   securityPage: [
     "security_hitl",
@@ -88,14 +93,13 @@ export const PERSONALIZATION_TAB_PERMISSIONS = {
   tools: "tools",
   plugins: "agent_plugins",
   mbti: "mbti",
-  memory: "memory",
+  memory: ["memory", "memory_defaults"],
   channels: "channels",
 } as const;
 
 export const CONNECTOR_TAB_PERMISSIONS = {
   enabled: "connector_enabled",
   builtin: "connector_builtin",
-  custom: "connector_custom",
 } as const;
 
 export const PLUGIN_TAB_PERMISSIONS = {
@@ -218,6 +222,24 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
   ) {
     return PERM.modelsPage;
   }
+  const memoryPath = pathname.replace(/\/$/, "");
+  if (
+    memoryPath === memoryPaths.overview ||
+    memoryPath === memoryPaths.library ||
+    memoryPath === memoryPaths.care ||
+    memoryPath === legacyCarePaths.proactive ||
+    memoryPath === legacyCarePaths.episodes ||
+    memoryPath === memoryPaths.mcp ||
+    memoryPath === memoryPaths.settings ||
+    memoryPath === "/memory"
+  )
+    return PERM.memory;
+  if (
+    memoryPath === memoryPaths.global ||
+    pathname.startsWith("/admin/memory")
+  ) {
+    return PERM.memoryDefaults;
+  }
   if (pathname.startsWith("/admin/backend")) {
     return PERM.storage;
   }
@@ -242,6 +264,9 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
   }
   if (pathname.startsWith("/admin/")) {
     return "admin";
+  }
+  if (pathname === "/tokens" || pathname.startsWith("/tokens/")) {
+    return PERM.memory;
   }
   if (pathname === "/channels" || pathname.startsWith("/channels/")) {
     return PERM.channels;
@@ -307,6 +332,9 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
     pathname.startsWith("/remote-desktop/")
   ) {
     return ["desktop", "mobile"];
+  }
+  if (pathname === "/workbench/cloud") {
+    return PERM.cloud;
   }
   if (pathname === "/workbench/terminal" || pathname === "/terminal") {
     return PERM.terminal;

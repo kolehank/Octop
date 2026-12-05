@@ -150,7 +150,7 @@ def _postgres_pools() -> tuple[object, object, str]:
 
     from octop.infra.db.pool import PostgresPool
 
-    url = os.environ["OCTOP_TEST_DATABASE_URL"]
+    url = os.environ["AGENTBUDDY_TEST_DATABASE_URL"]
     schema = "lease_" + uuid.uuid4().hex[:12]
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute(f'CREATE SCHEMA "{schema}"')
@@ -166,7 +166,7 @@ def test_postgres_cron_claim_has_one_winner() -> None:
     import psycopg
 
     first, second, schema = _postgres_pools()
-    url = os.environ["OCTOP_TEST_DATABASE_URL"]
+    url = os.environ["AGENTBUDDY_TEST_DATABASE_URL"]
     try:
         run_migrations(first)  # type: ignore[arg-type]
         cron_id, _channel_id = _seed(first)  # type: ignore[arg-type]

@@ -35,9 +35,9 @@ export default function WorkbenchPage({
     (tab: WorkbenchTab) => userCan(user, tab),
     [user],
   );
-  const defaultTab: WorkbenchTab = userCan(user, "browser")
-    ? "browser"
-    : "terminal";
+  const defaultTab: WorkbenchTab =
+    (["browser", "terminal"] as const).find((tab) => userCan(user, tab)) ??
+    "browser";
 
   const { activeTab, handleTabChange, isMounted } = usePathTabs({
     basePath: "/workbench",

@@ -54,7 +54,7 @@ help:
 	@echo "Development targets:"
 	@echo "  dev              Start dashboard + big screen + backend dev servers"
 	@echo "  dev-frontend     Start Vite dev server only"
-	@echo "  dev-backend      Start octop run only"
+	@echo "  dev-backend      Start backend with auto-reload"
 	@echo ""
 	@echo "Online-deps targets (local agentbuddy source + PyPI harness components):"
 	@echo "  install-online   Create .venv-online: agentbuddy editable + harness-* from PyPI"
@@ -169,6 +169,8 @@ publish-test:
 
 # ─── Development ─────────────────────────────────────────────────────────────
 
+DEV_BACKEND := $(RUN) watchfiles --filter python "octop run" src/octop
+
 .PHONY: dev
 dev:
 	@echo "[dev] Starting dashboard, big screen and backend dev servers (Ctrl-C to stop all)..."
@@ -192,7 +194,7 @@ dev-bigscreen:
 
 .PHONY: dev-backend
 dev-backend:
-	$(RUN) octop run
+	$(DEV_BACKEND)
 
 # ─── Online-deps dev (local agentbuddy source + PyPI harness components) ───────────
 # Keeps a dedicated .venv-online alongside .venv. agentbuddy itself is installed

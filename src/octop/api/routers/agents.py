@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import Response
 
 from octop.api.common.agent import (
@@ -14,17 +14,19 @@ from octop.api.common.agent import (
     assert_agent_access_row,
     assert_agent_owner,
 )
-from octop.api.common.agent_runtime import AgentRuntimeFields, runtime_field_updates
+from octop.api.common.agent_runtime import AgentRuntimeFields, persisted_agent_settings
 from octop.api.common.validators import assert_user_backend_root_dirs
 from octop.api.common.workspace import require_agent_workspace
 from octop.api.deps import current_user, get_server
 from octop.infra.agents.experts.avatar import (
     agent_avatar_api_path,
+    avatar_etag,
     delete_workspace_avatar,
     display_agent_icon_url,
     read_workspace_avatar,
     write_workspace_avatar,
 )
+from octop.infra.agents.settings.compaction import COMPACTION_CONFIG_KEY, compaction_for_api
 from octop.infra.agents.settings.profile import (
     id_list_from_row,
     parse_config_json,
@@ -36,6 +38,7 @@ from octop.infra.agents.settings.runtime_limits import (
     AGENT_RUNTIME_CONFIG_KEYS,
     agent_runtime_values,
 )
+from octop.infra.cron.script_policy import can_agent_run_cron_script
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.groups import RESOURCE_EXPERT, GroupAccess
 from octop.infra.users.permissions import user_has_permission
@@ -196,7 +199,7 @@ def _row_dict(
     public_cfg = {
         key: value
         for key, value in strip_profile_config(cfg).items()
-        if key not in AGENT_RUNTIME_CONFIG_KEYS
+        if key not in AGENT_RUNTIME_CONFIG_KEYS and key != COMPACTION_CONFIG_KEY
     }
     packages = parse_id_list_json(row.skill_package_ids)
     if packages is None:
@@ -237,18 +240,26 @@ def _row_dict(
         "owner_username": owner_username,
         "kind": getattr(row, "kind", None) or "expert",
         **agent_runtime_values(cfg),
+        "compaction": compaction_for_api(cfg),
     }
     if payload["kind"] == "team":
         registry = getattr(getattr(server, "app_runtime", None), "agent_registry", None)
         teams = getattr(registry, "teams", None)
         if teams is not None:
             payload["member_ids"] = teams.visible_member_ids(row.agent_id)
+            payload["members"] = teams.member_summaries(row.agent_id)
         else:
             payload["member_ids"] = []
+            payload["members"] = []
     if bootstrap_pending is not None:
         payload["bootstrap_pending"] = bootstrap_pending
     repos = getattr(getattr(server, "services", None), "repos", None)
     if repos is not None:
+        payload["script_cron_supported"] = can_agent_run_cron_script(
+            repos,
+            row=row,
+            user_id=viewer_user_id,
+        )
         payload.update(
             GroupAccess(repos).visibility(
                 RESOURCE_EXPERT,
@@ -375,7 +386,7 @@ async def create_agent(
         default_model=body.default_model,
         system_prompt=body.system_prompt,
         config=body.config,
-        runtime_config=runtime_field_updates(body, exclude_unset=True),
+        runtime_config=persisted_agent_settings(body, exclude_unset=True),
         icon=body.icon,
         template_name=body.template_name,
         is_shared=body.is_shared,
@@ -567,6 +578,7 @@ async def upload_agent_avatar(
 @router.get("/{agent_id}/avatar", summary="Fetch expert avatar")
 async def get_agent_avatar(
     agent_id: str,
+    request: Request,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> Response:
@@ -576,10 +588,20 @@ async def get_agent_avatar(
     if found is None:
         raise OctopError(ErrorCode.NOT_FOUND, "avatar not uploaded")
     data, media_type = found
+    etag = avatar_etag(data)
+    headers = {
+        "Cache-Control": "private, no-cache",
+        "ETag": etag,
+    }
+    if_none_match = request.headers.get("if-none-match", "")
+    if if_none_match == "*" or any(
+        tag.strip().removeprefix("W/") == etag for tag in if_none_match.split(",")
+    ):
+        return Response(status_code=304, headers=headers)
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "private, max-age=60"},
+        headers=headers,
     )
 
 

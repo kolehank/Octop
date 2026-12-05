@@ -105,13 +105,14 @@ jobs:
             variant: lite
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || needs.prepare.outputs.tag }}
           fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -269,8 +270,8 @@ jobs:
       - name: Build and push sandbox image
         uses: docker/build-push-action@v7
         with:
-          context: ./docker
-          file: ./docker/Dockerfile.sandbox
+          context: .
+          file: ./deploy/docker/Dockerfile.sandbox
           push: true
           platforms: ${{ matrix.platform }}
           # GitHub runner 在公网：显式回官方源，避免默认国内源（清华/阿里/npmmirror）跨网拖慢构建。
@@ -293,6 +294,7 @@ jobs:
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
 
       - name: Log in to GHCR
         uses: docker/login-action@v4

@@ -96,6 +96,7 @@ async def test_media_provider_presets_include_all_p0_adapters(
     presets = {item["provider"]: item for item in response.json()}
     assert "doubao-seedream-5-0-pro-260628" in presets["volcengine"]["image_models"]
     assert "doubao-seedance-2-5-260628" in presets["volcengine"]["video_models"]
+    assert presets["volcengine"]["three_d_models"] == []
     assert "wan2.7-image-pro" in presets["dashscope"]["image_models"]
     assert "qwen-image-3.0-pro" in presets["dashscope"]["image_models"]
     assert "wan3.0-video-prime" in presets["dashscope"]["video_models"]

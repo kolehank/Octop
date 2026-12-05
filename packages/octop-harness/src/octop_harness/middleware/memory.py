@@ -43,6 +43,8 @@ from octop_harness.middleware.checkpoint_backup import (
     prepare_checkpoint_backup,
 )
 from octop_harness.middleware.memory_recall import (
+    RecallCandidate,
+    extract_recall_candidates,
     has_recall_snapshot,
     replay_recall_snapshots,
     stamp_recall_snapshot,
@@ -72,8 +74,15 @@ def _review_pending_manual_documents(service: Any) -> None:
 
 
 if TYPE_CHECKING:
+    from typing import TypedDict
+
     from langchain.agents.middleware.types import ModelRequest, ModelResponse
+    from langgraph.channels.delta import DeltaChannel
     from octop_memory import MemoryService
+
+    class _RecallContextOptions(TypedDict, total=False):
+        manual_context: dict[str, str]
+
 
 logger = logging.getLogger(__name__)
 
@@ -193,8 +202,9 @@ def _checkpoint_sqlite_path(memory: Any) -> Path | None:
 def _reclaimable_checkpoint_bytes(path: Path) -> int:
     import sqlite3
 
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
     try:
+        conn.execute("PRAGMA busy_timeout=30000")
         page = int(conn.execute("PRAGMA page_size").fetchone()[0])
         free = int(conn.execute("PRAGMA freelist_count").fetchone()[0])
     finally:
@@ -202,10 +212,19 @@ def _reclaimable_checkpoint_bytes(path: Path) -> int:
     return page * free
 
 
-def _prune_checkpoints_if_configured(memory: Any) -> None:
-    """Retain completed SQLite threads' newest 20 checkpoints and their dependencies by default."""
+def _prune_checkpoints_if_configured(memory: Any, *, messages_channel: DeltaChannel[list[Any]] | None = None) -> None:
+    """Keep the configured checkpoint window and snapshot replayed messages when supported."""
     keep_last, keep_days = _checkpoint_retention_from_env()
     try:
+        backend = getattr(memory, "backend", None)
+        if backend is not None:
+            try:
+                from octop_memory.storage.backends.postgres import PostgresMemoryBackend
+            except ImportError:
+                pass  # PostgreSQL is an optional octop-memory extra.
+            else:
+                if isinstance(backend, PostgresMemoryBackend):
+                    return
         path = _checkpoint_sqlite_path(memory)
         backup_mode, backup_keep_days = checkpoint_backup_policy_from_env()
         if path is not None:
@@ -215,7 +234,10 @@ def _prune_checkpoints_if_configured(memory: Any) -> None:
 
         from octop_memory.pipeline.lifecycle.checkpoint_gc import prune_checkpoints
 
-        preview = prune_checkpoints(memory, keep_last=keep_last, keep_days=keep_days, skip_pending=True, dry_run=True)
+        options: dict[str, Any] = {"keep_last": keep_last, "keep_days": keep_days, "skip_pending": True}
+        if messages_channel is not None and "messages_channel" in inspect.signature(prune_checkpoints).parameters:
+            options["messages_channel"] = messages_channel
+        preview = prune_checkpoints(memory, **options, dry_run=True)
         if int(getattr(preview, "checkpoints_deleted", 0) or 0) <= 0:
             logger.debug(
                 "memory.maintenance prune_checkpoints keep_last=%s keep_days=%s deleted=0",
@@ -225,7 +247,7 @@ def _prune_checkpoints_if_configured(memory: Any) -> None:
             return
         if path is not None and not prepare_checkpoint_backup(path, backup_mode, backup_keep_days):
             return
-        stats = prune_checkpoints(memory, keep_last=keep_last, keep_days=keep_days, skip_pending=True)
+        stats = prune_checkpoints(memory, **options)
     except Exception:  # maintenance runs off the user path; pylint: disable=broad-except
         logger.warning("memory.maintenance prune_checkpoints failed", exc_info=True)
         return
@@ -261,8 +283,17 @@ def _vacuum_checkpoint_if_needed(path: Path) -> None:
     import sqlite3
 
     try:
-        conn = sqlite3.connect(path)
+        conn = sqlite3.connect(path, timeout=30.0)
         try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            check = conn.execute("PRAGMA quick_check").fetchone()
+            if check != ("ok",):
+                logger.error(
+                    "skipping checkpoint VACUUM for %s: SQLite integrity check failed (%r)",
+                    path,
+                    check,
+                )
+                return
             conn.execute("VACUUM")
         finally:
             conn.close()
@@ -335,6 +366,8 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
         maintenance_initial_delay_seconds: Delay before the first cheap
             maintenance tick. Hosts use ~1s so reclaim starts shortly after
             the service is bound.
+        checkpoint_messages_channel: The graph's messages reducer for
+            snapshotting at SQLite checkpoint retention boundaries.
     """
 
     @property
@@ -357,6 +390,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
         on_chat_model: Callable[[str], None] | None = None,
         maintenance_interval_seconds: float = 0.0,
         maintenance_initial_delay_seconds: float = 60.0,
+        checkpoint_messages_channel: DeltaChannel[list[Any]] | None = None,
     ) -> None:
         super().__init__()
         if jsonl_max_bytes <= 0:
@@ -379,6 +413,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
         self._on_chat_model = on_chat_model
         self._maintenance_interval_seconds = maintenance_interval_seconds
         self._maintenance_initial_delay_seconds = maintenance_initial_delay_seconds
+        self._checkpoint_messages_channel = checkpoint_messages_channel
         self._lock = threading.Lock()
         self._background_condition = threading.Condition()
         self._background_active = 0
@@ -614,8 +649,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
                     promote=promote,
                     regen_pages=regen_pages,
                 )
-                result_dict = result if isinstance(result, dict) else None
-                failure_reason = result_dict.get("failure_reason") if result_dict else None
+                failure_reason = result.get("failure_reason")
                 if failure_reason:
                     logger.info(
                         "MemoryMiddleware.end_session(%s) degraded: %s",
@@ -623,10 +657,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
                         failure_reason,
                     )
                 else:
-                    if result_dict is not None:
-                        summary: object = {k: result_dict[k] for k in ("candidates", "promoted") if k in result_dict}
-                    else:
-                        summary = result
+                    summary: object = {k: result[k] for k in ("candidates", "promoted") if k in result}
                     logger.info(
                         "memory.trigger end_session->extract done session=%s result=%s",
                         session_id,
@@ -653,6 +684,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
     ) -> HumanMessage:
         """Freeze success, empty recall, maintenance skip, or failure for this turn."""
         rendered = ""
+        candidates: tuple[RecallCandidate, ...] | None = ()
         try:
             query = _stringify_content(message.content).strip()
             configurable = _get_configurable(runtime)
@@ -662,11 +694,14 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
                 logger.info("memory.recall skip: maintenance %s", self.maintenance_status()["phase"])
             elif query:
                 assert self._service is not None  # gated by caller
-                context_options = {"manual_context": manual_context} if manual_context is not None else {}
+                context_options: _RecallContextOptions = (
+                    {"manual_context": manual_context} if manual_context is not None else {}
+                )
                 result = self._service.recall(
                     query, thread_id=thread_id, session_id=session_id, limit=self._recall_limit, **context_options
                 )
                 rendered = getattr(result, "rendered", None) or ""
+                candidates = extract_recall_candidates(result, rendered=rendered)
                 logger.debug(
                     "memory.trigger recall_inject thread=%s session=%s query_chars=%d query_sha256=%s limit=%d hit=%s",
                     thread_id,
@@ -678,7 +713,9 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
                 )
         except Exception:  # recall injection is best-effort; pylint: disable=broad-except
             logger.warning("MemoryMiddleware recall injection failed", exc_info=True)
-        return stamp_recall_snapshot(message, rendered)
+            rendered = ""
+            candidates = ()
+        return stamp_recall_snapshot(message, rendered, candidates=candidates)
 
     # ------------------------------------------------------------------
     # Write-path helpers
@@ -1114,7 +1151,7 @@ class MemoryMiddleware(AgentMiddleware[Any, Any]):
                 logger.debug("memory.maintenance skip: another agent just reclaimed this store")
                 return
 
-            _prune_checkpoints_if_configured(memory)
+            _prune_checkpoints_if_configured(memory, messages_channel=self._checkpoint_messages_channel)
 
             def _nudge(store: Any) -> Any:
                 return nudge_vacuum(store, pages=_MAINTENANCE_VACUUM_PAGES)

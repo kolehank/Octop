@@ -268,7 +268,7 @@ async def test_admin_can_set_resource_policy(env, tmp_path, monkeypatch):
 
 async def test_create_expert_without_backend_uses_workspace_root(env, tmp_path, monkeypatch):
     """Omitting backend must still jail the new expert under workspace_root_dir."""
-    monkeypatch.setenv("OCTOP_IN_CONTAINER", "0")
+    monkeypatch.setenv("AGENTBUDDY_IN_CONTAINER", "0")
     from pathlib import Path
 
     from tests.support.auth import TEST_PASSWORD, create_user

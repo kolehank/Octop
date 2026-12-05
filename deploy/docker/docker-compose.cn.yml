@@ -29,7 +29,7 @@ services:
     ports:
       - "${AGENTBUDDY_PORT:-8088}:${AGENTBUDDY_PORT:-8088}"
     volumes:
-      - ${AGENTBUDDY_DATA:-~/.agentbuddy}:/data/.agentbuddy
+      - ${AGENTBUDDY_DATA:-${HOME:-/root}/.agentbuddy}:/data/.agentbuddy
     environment:
       - HOME=/data
       - AGENTBUDDY_BIND_HOST=0.0.0.0
@@ -52,3 +52,4 @@ services:
       - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
       - LANGFUSE_BASE_URL=${LANGFUSE_BASE_URL:-}
+

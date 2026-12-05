@@ -35,6 +35,7 @@ const NAV_PERMISSION_CHIPS: readonly {
       "agent_plugins",
       "mbti",
       "memory",
+      "memory_defaults",
     ],
   },
   { key: "channels", labelKey: "nav.channels", permissions: ["channels"] },
@@ -61,7 +62,7 @@ const NAV_PERMISSION_CHIPS: readonly {
   {
     key: "workbench",
     labelKey: "nav.workbench",
-    permissions: ["terminal", "browser"],
+    permissions: ["terminal", "browser", "cloud"],
   },
   {
     key: "remote-desktop",
