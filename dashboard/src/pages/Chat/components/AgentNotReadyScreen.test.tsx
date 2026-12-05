@@ -44,7 +44,7 @@ function renderScreen(agent: OctopAgent, canConfigureModels?: boolean) {
 describe("AgentNotReadyScreen", () => {
   it("answers a missing model with the setup prompt, not a failure", () => {
     renderScreen(
-      agentWith({ last_error: "octop:agent_errors.no_models_configured" }),
+      agentWith({ last_error: "agentbuddy:agent_errors.no_models_configured" }),
     );
 
     expect(screen.getByText("modelConfig.promptTitle")).toBeInTheDocument();
@@ -56,7 +56,7 @@ describe("AgentNotReadyScreen", () => {
 
   it("offers no settings button to someone who cannot configure models", () => {
     renderScreen(
-      agentWith({ last_error: "octop:agent_errors.no_models_configured" }),
+      agentWith({ last_error: "agentbuddy:agent_errors.no_models_configured" }),
       false,
     );
 
@@ -78,7 +78,7 @@ describe("AgentNotReadyScreen", () => {
   it("keeps a disconnected bridge ahead of the model error", () => {
     renderScreen(
       agentWith({
-        last_error: "octop:agent_errors.no_models_configured",
+        last_error: "agentbuddy:agent_errors.no_models_configured",
         bridge: true,
         bridge_disconnected: true,
       }),

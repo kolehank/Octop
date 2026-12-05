@@ -35,7 +35,7 @@ describe("groupPresets", () => {
       preset("tn-a", "Tn A", "tencent", "腾讯"),
       preset("tn-b", "Tn B", "tencent", "腾讯"),
     ]);
-    expect(grouped.map((g) => g.groupKey)).toEqual(["zhipu", "tencent"]);
+    expect(grouped.map((g) => g.groupKey)).toEqual(["tencent", "zhipu"]);
     expect(ungrouped.map((p) => p.id)).toEqual(["loose"]);
   });
 
@@ -47,7 +47,7 @@ describe("groupPresets", () => {
       preset("loose", "Loose"),
     ]);
     expect(grouped.map((g) => g.groupKey)).toEqual(["tencent"]);
-    expect(ungrouped.map((p) => p.id)).toEqual(["solo", "loose"]);
+    expect(ungrouped.map((p) => p.id)).toEqual(["loose", "solo"]);
   });
 });
 

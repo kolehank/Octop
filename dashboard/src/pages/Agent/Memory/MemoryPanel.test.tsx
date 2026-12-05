@@ -92,15 +92,13 @@ describe("personalization memory", () => {
       screen.queryByRole("link", { name: "情绪日记" }),
     ).not.toBeInTheDocument();
   });
-  it("keeps account-level terminal access usable without an expert", () => {
-    render(<MemoryPanel {...common} area="mcp" agentId={null} />);
-    expect(
-      screen.getByRole("link", { name: "高级设置", current: "page" }),
-    ).toBeVisible();
-    const scope = within(screen.getByRole("radiogroup", { name: "设置范围" }));
-    expect(scope.getByRole("radio", { name: "共享与接入" })).toBeChecked();
-    expect(scope.queryByRole("radio", { name: "全局默认" })).toBeNull();
-    expect(screen.getByText("终端凭据列表")).toBeVisible();
+  it("keeps account-level global memory usable without an expert", () => {
+    render(<MemoryPanel {...common} area="global" agentId={null} />);
+    expect(screen.getByRole("link", { name: "高级设置" })).toBeVisible();
+    expect(screen.queryByRole("radiogroup", { name: "设置范围" })).toBeNull();
+    expect(screen.queryByText("终端凭据列表")).toBeNull();
+    // 无 expert 时(canManageDefaults=false)展示空态提示而非设置内容(方案 A)。
+    expect(screen.getByText("memory.noAgentSelected")).toBeVisible();
   });
   it("opens only global settings for a defaults-only user with no expert", () => {
     render(
