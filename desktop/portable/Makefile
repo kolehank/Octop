@@ -45,13 +45,8 @@ green:
 
 .PHONY: green-linux
 green-linux:
-<<<<<<< HEAD
 	$(MAKE) -C $(REPO_ROOT) build-frontend build-bigscreen
-	bash $(REPO_ROOT)/desktop/portable/package-linux-docker.sh $(if $(GREEN_PLAT),$(GREEN_PLAT),linux-amd64)
-=======
-	$(MAKE) -C $(REPO_ROOT) build-frontend
 	OCTOP_PACKAGE_VARIANT=$(GREEN_VARIANT) bash $(REPO_ROOT)/desktop/portable/package-linux-docker.sh $(if $(GREEN_PLAT),$(GREEN_PLAT),linux-amd64)
->>>>>>> upstream/develop
 
 .PHONY: clean
 clean:
