@@ -164,7 +164,7 @@ describe("ConnectorsPage category pills", () => {
     expect(screen.queryByText("Docs")).not.toBeInTheDocument();
     expect(screen.getByText("Amap")).toBeInTheDocument();
     expect(
-      screen.queryByRole("tab", { name: "connectors.tabCustom" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("tab", { name: "connectors.tabCustom" }),
+    ).toBeInTheDocument();
   });
 });
