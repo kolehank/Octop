@@ -91,6 +91,18 @@ MEDIA_PROVIDER_PRESETS: dict[MediaProviderName, MediaProviderPreset] = {
             "doubao-seedance-2-0-fast-260128",
             "doubao-seedance-2-0-260128",
         ),
+        three_d_models=(
+            "hy-3d-3.6",
+            "hy-3d-3.1",
+            "hy-3d-3.0",
+            "hy-3d-express",
+            "tripo-3d-3.1",
+            "tripo-3d-p2",
+            "tripo-3d-p1",
+            "hi3d-3.0",
+            "hi3d-2.1",
+            "rodin-gen-3d-2.5",
+        ),
     ),
     "dashscope": MediaProviderPreset(
         provider="dashscope",

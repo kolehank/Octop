@@ -96,7 +96,18 @@ async def test_media_provider_presets_include_all_p0_adapters(
     presets = {item["provider"]: item for item in response.json()}
     assert "doubao-seedream-5-0-pro-260628" in presets["volcengine"]["image_models"]
     assert "doubao-seedance-2-5-260628" in presets["volcengine"]["video_models"]
-    assert presets["volcengine"]["three_d_models"] == []
+    assert presets["volcengine"]["three_d_models"] == [
+        "hy-3d-3.6",
+        "hy-3d-3.1",
+        "hy-3d-3.0",
+        "hy-3d-express",
+        "tripo-3d-3.1",
+        "tripo-3d-p2",
+        "tripo-3d-p1",
+        "hi3d-3.0",
+        "hi3d-2.1",
+        "rodin-gen-3d-2.5",
+    ]
     assert "wan2.7-image-pro" in presets["dashscope"]["image_models"]
     assert "qwen-image-3.0-pro" in presets["dashscope"]["image_models"]
     assert "wan3.0-video-prime" in presets["dashscope"]["video_models"]
