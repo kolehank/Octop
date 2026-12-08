@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -20,6 +22,65 @@ from octop_gateway.models import (
 
 logger = logging.getLogger(__name__)
 STREAM_CLOSE_TIMEOUT = 5.0
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# TLS / CA bundle helpers
+#
+# Offline / embedded runtimes often ship without the system CA files Python's
+# ``ssl`` would default to (``/etc/ssl/cert.pem`` etc.), which breaks every
+# outbound TLS verification (``unable to get local issuer certificate``).
+# ``certifi``'s packaged bundle is a portable fallback for those deployments.
+# ────────────────────────────────────────────────────────────────────────────
+
+
+def cacert_bundle_path() -> str | None:
+    """Path to a usable CA bundle, or ``None`` when platform defaults suffice.
+
+    Prefers what ``ssl.create_default_context`` would load anyway
+    (``SSL_CERT_FILE`` env, app cafile, default capath); when none is usable,
+    falls back to ``certifi``'s bundle when installed.
+    """
+    paths = ssl.get_default_verify_paths()
+    env_cafile = paths.openssl_cafile_env and os.environ.get(paths.openssl_cafile_env)
+    if env_cafile and os.path.isfile(env_cafile):
+        return None
+    if paths.cafile and os.path.isfile(paths.cafile):
+        return None
+    capath = (
+        (paths.openssl_capath_env and os.environ.get(paths.openssl_capath_env))
+        or paths.capath
+    )
+    if capath and os.path.isdir(capath):
+        try:
+            if any(os.scandir(capath)):
+                return None
+        except OSError:
+            pass
+    try:
+        import certifi  # type: ignore[import-not-found]
+
+        bundle = certifi.where()
+        if bundle and os.path.isfile(bundle):
+            return bundle
+    except Exception:  # pragma: no cover - certifi optional
+        pass
+    return None
+
+
+def create_verified_ssl_context() -> ssl.SSLContext:
+    """``ssl.create_default_context()`` that also works when the runtime
+    has no usable system CA store (falls back to ``certifi``'s bundle)."""
+    bundle = cacert_bundle_path()
+    if bundle:
+        return ssl.create_default_context(cafile=bundle)
+    return ssl.create_default_context()
+
+
+def verified_httpx_verify() -> str | bool:
+    """Value for ``httpx`` ``verify=``: ``True`` or a certifi bundle path."""
+    bundle = cacert_bundle_path()
+    return bundle if bundle else True
 
 
 async def close_event_stream(stream: AsyncIterator[Any]) -> None:

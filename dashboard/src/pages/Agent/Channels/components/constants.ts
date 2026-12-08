@@ -1,16 +1,11 @@
 import qqIcon from "../../../../assets/channels/qq.svg";
-import discordIcon from "../../../../assets/channels/discord.svg";
 import dingtalkIcon from "../../../../assets/channels/dingtalk.svg";
 import feishuIcon from "../../../../assets/channels/feishu.svg";
 import dashboardIcon from "../../../../assets/channels/dashboard.svg";
-import yuanbaoIcon from "../../../../assets/channels/yuanbao.svg";
 import wecomIcon from "../../../../assets/channels/wecom.svg";
 import weixinIcon from "../../../../assets/channels/weixin.svg";
 import octopIcon from "../../../../assets/channels/agentbuddy.svg";
 import consoleIcon from "../../../../assets/channels/console.svg";
-import telegramIcon from "../../../../assets/channels/telegram.svg";
-import slackIcon from "../../../../assets/channels/slack.svg";
-import whatsappIcon from "../../../../assets/channels/whatsapp.svg";
 import mqttIcon from "../../../../assets/channels/mqtt.png";
 import xiaoyiIcon from "../../../../assets/channels/xiaoyi.png";
 
@@ -24,43 +19,31 @@ export type ChannelKey =
   | "wecom"
   | "qq"
   | "weixin"
-  | "discord"
-  | "slack"
-  | "whatsapp"
-  | "yuanbao"
   | "xiaoyi"
   | "mqtt"
-  | "telegram"
   | "dashboard"
   | "agentchat"
   | "octopbot";
 
+// 白标裁剪：telegram / discord / slack / whatsapp / yuanbao 不在本构建提供，
+// 与后端 octop.infra.gateway.gateway.DISABLED_CHANNEL_KINDS 对应。
+
 /**
- * Channel kinds backed by Octop ``ChannelKind`` / octop-gateway ``BUILTIN_CHANNELS``.
- * ``dashboard`` / ``agentchat`` are intentionally omitted until implemented.
+ * Channel kinds offered by this build. ``dashboard`` / ``agentchat`` are
+ * intentionally omitted until implemented.
  */
 export const CHANNEL_KEYS: ChannelKey[] = [
   "weixin",
   "qq",
   "wecom",
   "feishu",
-  "yuanbao",
   "dingtalk",
-  "telegram",
-  "discord",
-  "slack",
-  "whatsapp",
   "xiaoyi",
   "mqtt",
 ];
 
-/** Overseas / less-common kinds hidden behind "更多通道" until expanded. */
-const COLLAPSED_CHANNEL_KEYS = new Set<ChannelKey>([
-  "telegram",
-  "discord",
-  "slack",
-  "whatsapp",
-]);
+/** No collapsed kinds remain after the whitelabel crop. */
+const COLLAPSED_CHANNEL_KEYS = new Set<ChannelKey>([]);
 
 export function isCollapsedChannelKey(key: ChannelKey): boolean {
   return COLLAPSED_CHANNEL_KEYS.has(key);
@@ -93,13 +76,8 @@ export const CHANNEL_LABEL_KEYS: Record<ChannelKey, string> = {
   wecom: "channels.label_wecom",
   qq: "channels.label_qq",
   weixin: "channels.label_weixin",
-  discord: "channels.label_discord",
-  slack: "channels.label_slack",
-  whatsapp: "channels.label_whatsapp",
-  yuanbao: "channels.label_yuanbao",
   xiaoyi: "channels.label_xiaoyi",
   mqtt: "channels.label_mqtt",
-  telegram: "channels.label_telegram",
   dashboard: "channels.label_dashboard",
   agentchat: "channels.label_agentchat",
   octopbot: "channels.label_octopbot",
@@ -111,14 +89,9 @@ export const CHANNEL_LABELS: Record<ChannelKey, string> = {
   qq: "QQ",
   wecom: "企业微信",
   feishu: "飞书",
-  yuanbao: "元宝",
   dingtalk: "钉钉",
-  discord: "Discord",
-  slack: "Slack",
-  whatsapp: "WhatsApp",
   xiaoyi: "小艺",
   mqtt: "MQTT",
-  telegram: "Telegram",
   dashboard: "控制台",
   agentchat: "AgentChat",
   octopbot: "OctopBot",
@@ -130,13 +103,8 @@ export const CHANNEL_ICONS: Record<ChannelKey, string> = {
   wecom: wecomIcon,
   qq: qqIcon,
   weixin: weixinIcon,
-  discord: discordIcon,
-  slack: slackIcon,
-  whatsapp: whatsappIcon,
-  yuanbao: yuanbaoIcon,
   xiaoyi: xiaoyiIcon,
   mqtt: mqttIcon,
-  telegram: telegramIcon,
   dashboard: dashboardIcon,
   agentchat: consoleIcon,
   octopbot: octopIcon,
@@ -148,14 +116,9 @@ export const CHANNEL_COLORS: Record<ChannelKey, string> = {
   qq: "#12B7F5",
   wecom: "#0188FB",
   feishu: "#3370FF",
-  yuanbao: "#E8A317",
   dingtalk: "#0089FF",
-  telegram: "#229ED9",
   xiaoyi: "#CF0A2C",
   mqtt: "#7C3AED",
-  discord: "#5865F2",
-  slack: "#4A154B",
-  whatsapp: "#25D366",
   dashboard: "#FF0307",
   agentchat: "#64748B",
   octopbot: "#10B981",
@@ -173,13 +136,7 @@ export const CHANNEL_URLS: Partial<Record<ChannelKey, string>> = {
   feishu: "https://open.feishu.cn/app",
   dingtalk: "https://open-dev.dingtalk.com/",
   qq: "https://q.qq.com/qqbot/openclaw/",
-  discord: "https://discord.com/developers/applications",
-  slack: "https://api.slack.com/apps",
-  whatsapp:
-    "https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started",
-  yuanbao: "https://yuanbao.tencent.com/bot",
   wecom: "https://work.weixin.qq.com/wework_admin/frame#/aiHelper/create",
-  telegram: "https://t.me/BotFather",
   octopbot: "https://octop.cloud.tencent.com",
 };
 
@@ -373,181 +330,6 @@ export const CHANNEL_FIELDS: Partial<Record<ChannelKey, ChannelField[]>> = {
     { name: "app_id", label: "App ID", required: true },
     { name: "secret", label: "App Secret", type: "password", required: true },
   ],
-  discord: [
-    { name: "bot_token", label: "Bot Token", type: "password", required: true },
-    {
-      name: "allow_all_channels",
-      label: "channels.discordAllowAllChannels",
-      type: "switch",
-      helpKey: "channels.discordAllowAllChannelsHelp",
-    },
-    {
-      name: "allowed_channel_ids",
-      label: "channels.discordAllowedChannels",
-      type: "textarea",
-    },
-    {
-      name: "allowed_user_ids",
-      label: "channels.discordAllowedUsers",
-      type: "textarea",
-    },
-    {
-      name: "http_proxy",
-      label: "HTTP Proxy",
-      placeholder: "http://127.0.0.1:18118",
-    },
-    {
-      name: "http_proxy_auth",
-      label: "HTTP Proxy Auth",
-      type: "password",
-      placeholder: "user:password",
-    },
-  ],
-  slack: [
-    {
-      name: "bot_token",
-      label: "Bot Token",
-      type: "password",
-      placeholder: "xoxb-...",
-      required: true,
-    },
-    {
-      name: "app_token",
-      label: "App-Level Token (Socket Mode)",
-      type: "password",
-      placeholder: "xapp-...",
-    },
-    {
-      name: "signing_secret",
-      label: "Signing Secret",
-      type: "password",
-    },
-    {
-      name: "reply_in_thread",
-      label: "channels.slackReplyInThread",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    },
-    {
-      name: "reply_broadcast",
-      label: "channels.slackReplyBroadcast",
-      type: "select",
-      options: ["off", "first", "all"],
-      optionLabelPrefix: "channels.slackReplyBroadcastOption_",
-      defaultValue: "first",
-      legacyDefaultValue: "first",
-      helpKey: "channels.slackReplyBroadcastHelp",
-    },
-    {
-      name: "thread_follow_up",
-      label: "channels.slackThreadFollowUp",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-      helpKey: "channels.slackThreadFollowUpHelp",
-    },
-    {
-      name: "fetch_thread_context",
-      label: "channels.slackFetchThreadContext",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-      helpKey: "channels.slackFetchThreadContextHelp",
-    },
-    {
-      name: "thread_isolation",
-      label: "channels.telegram_topic_isolation",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "http_proxy",
-      label: "HTTP Proxy",
-      placeholder: "http://127.0.0.1:18118",
-    },
-  ],
-  whatsapp: [
-    {
-      name: "provider",
-      label: "channels.whatsappProvider",
-      type: "select",
-      options: ["cloud", "waha", "evolution"],
-      defaultValue: "cloud",
-      legacyDefaultValue: "cloud",
-      helpKey: "channels.whatsappProviderHelp",
-    },
-    {
-      name: "access_token",
-      label: "Access Token (Cloud API)",
-      type: "password",
-      placeholder: "EAAB...",
-    },
-    {
-      name: "phone_number_id",
-      label: "Phone Number ID (Cloud API)",
-      placeholder: "109876543210",
-    },
-    {
-      name: "verify_token",
-      label: "Webhook Verify Token",
-      type: "password",
-    },
-    {
-      name: "app_secret",
-      label: "App Secret (Cloud API)",
-      type: "password",
-    },
-    {
-      name: "bridge_url",
-      label: "channels.whatsappBridgeUrl",
-      placeholder: "http://127.0.0.1:3000",
-    },
-    {
-      name: "bridge_api_key",
-      label: "channels.whatsappBridgeApiKey",
-      type: "password",
-    },
-    {
-      name: "session_name",
-      label: "channels.whatsappSessionName",
-      placeholder: "default",
-      defaultValue: "default",
-      legacyDefaultValue: "default",
-    },
-    {
-      name: "reply_to_message",
-      label: "channels.telegram_reply_to_message",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    },
-    {
-      name: "http_proxy",
-      label: "HTTP Proxy",
-      placeholder: "http://127.0.0.1:18118",
-    },
-  ],
-  yuanbao: [
-    { name: "app_key", label: "App Key", required: true },
-    {
-      name: "app_secret",
-      label: "App Secret",
-      type: "password",
-      required: true,
-    },
-    {
-      name: "api_domain",
-      label: "API Domain",
-      placeholder: "bot.yuanbao.tencent.com",
-    },
-    {
-      name: "ws_url",
-      label: "WebSocket URL",
-      placeholder: "wss://bot-wss.yuanbao.tencent.com/wss/connection",
-    },
-  ],
   weixin: [
     { name: "bot_uin", label: "机器人 UIN", required: true },
     { name: "token", label: "Token", type: "password", required: true },
@@ -580,120 +362,6 @@ export const CHANNEL_FIELDS: Partial<Record<ChannelKey, ChannelField[]>> = {
       placeholder: "devices/{client_id}/out",
     },
     { name: "transport", label: "Transport", placeholder: "tcp" },
-  ],
-  telegram: [
-    { name: "bot_token", label: "Bot Token", type: "password", required: true },
-    {
-      name: "group_activation",
-      label: "channels.telegram_group_activation",
-      type: "select",
-      defaultValue: "always",
-      legacyDefaultValue: "always",
-      options: ["always", "mention", "mention_or_reply"],
-      helpKey: "channels.telegram_group_activationHelp",
-    },
-    {
-      name: "allowed_user_ids",
-      label: "channels.telegramAllowedUsers",
-      type: "textarea",
-      helpKey: "channels.telegramAllowedUsersHelp",
-    },
-    {
-      name: "allowed_chat_ids",
-      label: "channels.telegram_allowed_chat_ids",
-      type: "textarea",
-    },
-    {
-      name: "allow_unaddressed_commands",
-      label: "channels.telegram_allow_unaddressed_commands",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    },
-    {
-      name: "topic_isolation",
-      label: "channels.telegram_topic_isolation",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-      helpKey: "channels.telegram_topic_isolationHelp",
-    },
-    {
-      name: "reply_to_message",
-      label: "channels.telegram_reply_to_message",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    },
-    {
-      name: "edited_messages",
-      label: "channels.telegram_edited_messages",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "streaming_mode",
-      label: "channels.telegram_streaming_mode",
-      type: "select",
-      defaultValue: "off",
-      legacyDefaultValue: "off",
-      options: ["off", "auto", "edit", "draft"],
-    },
-    {
-      name: "status_reactions",
-      label: "channels.telegram_status_reactions",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "disable_notification",
-      label: "channels.telegram_disable_notification",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "protect_content",
-      label: "channels.telegram_protect_content",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "link_preview",
-      label: "channels.telegram_link_preview",
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    },
-    {
-      name: "command_menu",
-      label: "channels.telegram_command_menu",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "albums",
-      label: "channels.telegram_albums",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "audio_as_voice",
-      label: "channels.telegram_audio_as_voice",
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    },
-    {
-      name: "http_proxy",
-      label: "HTTP Proxy",
-      placeholder: "http://127.0.0.1:18118",
-    },
   ],
   // dashboard & agentchat: no required credentials.
 };
@@ -772,24 +440,6 @@ export function hasRequiredCredentials(
   key: ChannelKey,
   config: Record<string, unknown> | undefined,
 ): boolean {
-  if (key === "whatsapp") {
-    if (!config) return false;
-    const provider = String(config.provider ?? "")
-      .trim()
-      .toLowerCase();
-    const hasBridge = String(config.bridge_url ?? "").trim() !== "";
-    if (
-      provider === "waha" ||
-      provider === "evolution" ||
-      (hasBridge && !String(config.phone_number_id ?? "").trim())
-    ) {
-      return hasBridge;
-    }
-    return (
-      String(config.access_token ?? "").trim() !== "" &&
-      String(config.phone_number_id ?? "").trim() !== ""
-    );
-  }
   const required = REQUIRED_CREDENTIALS[key];
   if (!required || required.length === 0) return true;
   if (!config) return false;

@@ -126,6 +126,15 @@ echo "[install-offline] Installing (no network, no-deps full set)..."
     || { echo "[install-offline] ERROR: pip install failed(缺 wheel / 平台不匹配?对照 SHA256SUMS)" >&2; exit 1; }
 echo "[install-offline] Installed: $("$AGENTBUDDY_VENV/bin/octop" --version)"
 
+# certifi CA bundle(TLS 校验兑底;离线机常缺系统 CA)。
+# 后续 octop 入口 wrapper 会把 SSL_CERT_FILE 指到这里,让 aiohttp/httpx/
+# lark-oapi/harness 等所有出站 TLS 都拿到可用的证书链。
+CERTIFI_CA="$("$AGENTBUDDY_VENV/bin/python" -c "import certifi; print(certifi.where())" 2>/dev/null || true)"
+if [ -z "$CERTIFI_CA" ] || [ ! -f "$CERTIFI_CA" ]; then
+    CERTIFI_CA=""
+    echo "[install-offline] WARNING: venv 内未找到 certifi CA bundle,无法注入 SSL_CERT_FILE"
+fi
+
 # ---- 6) SQLite 兼容(系统 SQLite < 3.35 时启用预编译 .so) ------------------------
 # octop 迁移 SQL 用了窗口函数(ROW_NUMBER() OVER)与 RETURNING,需要 SQLite >= 3.35。
 # 包内 sqlite3/<arch>/libsqlite3.so.0 由 CI 在 manylinux2014 容器预编译(glibc 2.17
@@ -143,23 +152,38 @@ if [ "$SQLITE_NEEDS_FIX" = "1" ]; then
         SQLITEREF_DIR="$AGENTBUDDY_HOME/sqlite3-new"
         mkdir -p "$SQLITEREF_DIR"
         cp "$SO_SRC" "$SQLITEREF_DIR/libsqlite3.so.0"
-        OCTOP_BIN="$AGENTBUDDY_VENV/bin/octop"
-        if [ ! -f "$OCTOP_BIN.real" ]; then
-            mv "$OCTOP_BIN" "$OCTOP_BIN.real"
-        fi
-        cat > "$OCTOP_BIN" <<WRAPPER
-#!/bin/sh
-LD_LIBRARY_PATH="$SQLITEREF_DIR\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" exec "$OCTOP_BIN.real" "\$@"
-WRAPPER
-        chmod +x "$OCTOP_BIN"
-        echo "[install-offline] SQLite 兼容库已启用: $SQLITEREF_DIR (venv octop 入口已包 wrapper)"
-        echo "[install-offline] 验证: $($OCTOP_BIN --version)"
+        echo "[install-offline] SQLite 兼容库已复制到 $SQLITEREF_DIR(入口 wrapper 见下)"
     else
         echo "[install-offline] WARNING: 包内没有本架构($ARCH)的 libsqlite3.so.0——"
         echo "                 octop init 会因 SQLite 过老而失败(near \"OVER\": syntax error)。"
         echo "                 兜底:用包内 sqlite3/sqlite-amalgamation*.zip + build_sqlite.sh 现场编译"
         echo "                 (需要 gcc),编译产物放到 $AGENTBUDDY_HOME/sqlite3-new/,再重跑本脚本。"
     fi
+fi
+
+# ---- 6.5) octop 入口 wrapper:集中注入 TLS CA + SQLite 兼容库 -------------------
+# 离线机系统通常缺 /etc/ssl/cert.pem 等 CA 文件,且 SQLite 过老时需要
+# LD_LIBRARY_PATH。两者统一包装成 venv/bin/octop 的 sh wrapper,systemd 的
+# ExecStart 与前台启动共用同一个 bin,产品代码零改动。
+WRAPPER_ENVS=""
+if [ "$SQLITE_NEEDS_FIX" = "1" ] && [ -d "${SQLITEREF_DIR:-}" ]; then
+    WRAPPER_ENVS="LD_LIBRARY_PATH=\"$SQLITEREF_DIR\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\""
+fi
+if [ -n "$CERTIFI_CA" ]; then
+    WRAPPER_ENVS="${WRAPPER_ENVS:+$WRAPPER_ENVS }SSL_CERT_FILE=\"$CERTIFI_CA\""
+fi
+if [ -n "$WRAPPER_ENVS" ]; then
+    OCTOP_BIN="$AGENTBUDDY_VENV/bin/octop"
+    if [ ! -f "$OCTOP_BIN.real" ]; then
+        mv "$OCTOP_BIN" "$OCTOP_BIN.real"
+    fi
+    cat > "$OCTOP_BIN" <<WRAPPER
+#!/bin/sh
+$WRAPPER_ENVS exec "$OCTOP_BIN.real" "\$@"
+WRAPPER
+    chmod +x "$OCTOP_BIN"
+    echo "[install-offline] octop 入口 wrapper 已注入: $WRAPPER_ENVS"
+    echo "[install-offline] 验证: $("$OCTOP_BIN" --version)"
 fi
 
 # ---- 7) 初始化 ------------------------------------------------------------------

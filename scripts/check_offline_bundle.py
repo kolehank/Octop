@@ -142,6 +142,13 @@ def main() -> int:
         if main_pkg.lower().replace("_", "-") not in have_mains:
             failures.append(f"缺主包 wheel: {main_pkg}")
 
+    # ---- 检查 4:certifi CA bundle 必须打包 -------------------------------------
+    # 离线/内网机常缺系统 CA(/etc/ssl/cert.pem),网关 TLS 兜底和
+    # install-offline.sh 的 SSL_CERT_FILE 注入都依赖 certifi 的 cacert.pem。
+    if "certifi" not in have_mains:
+        failures.append("缺 certifi wheel(TLS 兑底与 SSL_CERT_FILE 注入都需要)")
+
+
     # ---- 汇总 -------------------------------------------------------------------
     baseline_file = os.path.join(os.path.dirname(bundle), "wheel-glibc-baselines.txt")
     with open(baseline_file, "w") as f:
