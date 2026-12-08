@@ -16,6 +16,8 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel
 
+from octop_gateway.utils import verified_httpx_verify
+
 logger = logging.getLogger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
@@ -130,7 +132,7 @@ class WeixinQRLogin:
             headers["SKRouteTag"] = self.route_tag
 
         logger.debug("Fetching WeChat QR code from %s", url)
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, verify=verified_httpx_verify()) as client:
             response = await client.get(url, params=params, headers=headers)
             response.raise_for_status()
             data = response.json()
@@ -170,7 +172,9 @@ class WeixinQRLogin:
         start_time = time.time()
         scanned_notified = False
 
-        async with httpx.AsyncClient(timeout=_QR_LONG_POLL_TIMEOUT_S + 5) as client:
+        async with httpx.AsyncClient(
+            timeout=_QR_LONG_POLL_TIMEOUT_S + 5, verify=verified_httpx_verify()
+        ) as client:
             while time.time() - start_time < timeout_s:
                 url = f"{self.qr_base_url}/{_QR_STATUS_ENDPOINT}"
                 headers = {"iLink-App-ClientVersion": _ILINK_CLIENT_VERSION}

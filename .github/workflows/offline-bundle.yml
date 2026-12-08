@@ -189,8 +189,12 @@ jobs:
               AGENTBUDDY_ADMIN_USERNAME=smoke-admin AGENTBUDDY_ADMIN_PASSWORD=smoke-pass-123 \
               bash scripts/install-offline.sh "$dir" > /dev/null
             VENV_PY="$SMOKE_BASE/venv/bin/python"
-            "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pydantic, pydantic_core, cryptography, lxml, numpy, PIL, greenlet, tiktoken, argon2, aiohttp, orjson, yaml; print('core imports OK')"
+            "$VENV_PY" -c "import fastapi, uvicorn, sqlalchemy, pydantic, pydantic_core, cryptography, lxml, numpy, PIL, greenlet, tiktoken, argon2, aiohttp, certifi, orjson, yaml; import ssl; print('core imports OK'); print('certifi bundle:', certifi.where())"
             "$SMOKE_BASE/venv/bin/octop" --version
+            # TLS CA 注入:octop 入口 wrapper 必须带 SSL_CERT_FILE 指向 certifi
+            grep -q SSL_CERT_FILE "$SMOKE_BASE/venv/bin/octop" \
+              && echo "wrapper SSL_CERT_FILE OK" \
+              || { echo "::error::octop wrapper 缺少 SSL_CERT_FILE 注入"; exit 1; }
             # install-offline.sh 内部已带凭据跑过 init(含迁移 SQL 的窗口函数路径);
             # 断言数据库已建好
             ls "$SMOKE_BASE/home"/*.db >/dev/null && echo "init database OK"

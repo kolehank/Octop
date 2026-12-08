@@ -41,6 +41,7 @@ from octop_gateway.models import (
     TextContent,
 )
 from octop_gateway.push_routing import alias_subject_fields
+from octop_gateway.utils import create_verified_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -1131,7 +1132,11 @@ class FeishuChannel(BaseChannel):
             url = f"{self._api_base}/im/v1/messages/{message_id}/reactions"
             payload = {"reaction_type": {"emoji_type": emoji_type}}
 
-            async with aiohttp.ClientSession() as session, session.post(url, headers=headers, json=payload) as resp:
+            async with aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(
+                    ssl=create_verified_ssl_context()
+                )
+            ) as session, session.post(url, headers=headers, json=payload) as resp:
                 if resp.status == 200:
                     logger.debug("Feishu reaction added: %s on %s", emoji_type, message_id[:16])
                 else:

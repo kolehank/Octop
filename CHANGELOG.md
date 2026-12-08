@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-08
+
+### 白标
+- 新建专家页移除「托管专家」创建入口(空状态 + 列表工具栏),ManagedDrawer 组件与文案保留待后续深裁
+- 通道目录深裁国外不可直接通道:Telegram / Discord / Slack / WhatsApp / 元宝从前端目录移除
+  (后端 DISABLED_CHANNEL_KINDS 保留兜底),含专用表单/扫码流程/API 包装/图标与对应测试用例
+
+### 修复
+- 离线/内网机 TLS 证书链兑底:系统缺少 CA 文件(/etc/ssl/cert.pem 等)导致通道
+  (微信 ilink、飞书、企微等)出站握手 CERTIFICATE_VERIFY_FAILED 的问题。octop-gateway
+  在默认 CA 路径不可用时自动回退 certifi 的 cacert.pem(覆盖全部 aiohttp/httpx 出站会话)
+- 离线打包修复:根包显式依赖 certifi;构建闸门强制打包 certifi wheel;install-offline
+  将 venv/bin/octop 统一包装为注入 SSL_CERT_FILE 的入口 wrapper(SQLite LD_LIBRARY_PATH
+  兼容注入并入同一 wrapper)
+
 ## [1.2.1] - 2026-12-05
 
 ### 同步
@@ -20,6 +35,9 @@
 ### 修复
 - offline 离线包:vite 构建内存上限 2048→4096(exit 134 OOM);wheel 同包双版本去重
 - 移除 cubesandbox 残留引用(manager/adapter/resolver/Dockerfile)
+- 恢复同步时丢失的自研功能:豆包/Exa 搜索渠道模块(doubao.py/exa.py)、存储管理沙箱容器 tab、连接器 custom tab、侧栏收起态点击 logo 展开、搜索设置豆包/Exa 卡片
+- 恢复 volcengine 预置 3D 模型清单(hy-3d-*/tripo-3d-*/hi3d-*/rodin-gen-3d-*),3D 路由可用
+- 修复认证响应头不一致导致 token 续期失效(X-Octop-Access-Token → X-Agentbuddy-Access-Token)
 
 ## [1.2.0] - 2026-11-15
 

@@ -193,7 +193,6 @@ export default function ChannelsPanel({ agentId }: ChannelsPanelProps) {
             .filter((field) => field.defaultValue !== undefined)
             .map((field) => [field.name, field.defaultValue]),
         ),
-        ...(kind === "discord" ? { allow_all_channels: true } : {}),
         ...(kind === "qq"
           ? {
               group_context: {
@@ -260,7 +259,6 @@ export default function ChannelsPanel({ agentId }: ChannelsPanelProps) {
             continue;
           }
           if (
-            (row.kind === "discord" || row.kind === "telegram") &&
             (k === "allowed_channel_ids" ||
               k === "allowed_user_ids" ||
               k === "allowed_chat_ids") &&
@@ -306,9 +304,6 @@ export default function ChannelsPanel({ agentId }: ChannelsPanelProps) {
               .map((field) => [field.name, field.legacyDefaultValue]),
           ),
           ...formCfg,
-          ...(row.kind === "discord"
-            ? { allow_all_channels: cfg.allow_all_channels !== false }
-            : {}),
           __raw_config: JSON.stringify(
             Object.fromEntries(
               Object.entries(cfg).filter(([key]) => !kept.has(key)),

@@ -6,30 +6,12 @@ import {
   normalizeQqGroupContextConfig,
   partitionChannelKeys,
   CHANNEL_KEYS,
-  CHANNEL_FIELDS,
-  hasRequiredCredentials,
   normalizeChannelFieldValue,
   replacePluginChannelKinds,
   CHANNEL_LABELS,
 } from "./constants";
 
-describe("Discord configuration", () => {
-  it("exposes Discord in more channels and keeps configured bots visible", () => {
-    expect(CHANNEL_KEYS).toContain("discord");
-    expect(partitionChannelKeys(["discord"], new Set()).more).toEqual([
-      "discord",
-    ]);
-    expect(
-      partitionChannelKeys(["discord"], new Set(["discord"])).featured,
-    ).toEqual(["discord"]);
-    expect(
-      CHANNEL_FIELDS.discord?.find((f) => f.name === "bot_token"),
-    ).toMatchObject({ required: true, type: "password" });
-    expect(
-      CHANNEL_FIELDS.discord?.find((f) => f.name === "http_proxy_auth"),
-    ).toMatchObject({ type: "password" });
-  });
-
+describe("allowed channel ID normalization", () => {
   it("preserves snowflake IDs exactly and validates user input", () => {
     expect(
       normalizeChannelFieldValue(
@@ -45,23 +27,39 @@ describe("Discord configuration", () => {
       normalizeChannelFieldValue("allowed_channel_ids", "#general"),
     ).toThrow();
   });
+
+  it("serializes signed chat IDs as exact strings without weakening user ID validation", () => {
+    expect(
+      normalizeChannelFieldValue(
+        "allowed_chat_ids",
+        "-1001234567890123456,42 -1001234567890123456",
+      ),
+    ).toEqual(["-1001234567890123456", "42"]);
+    expect(normalizeChannelFieldValue("allowed_chat_ids", "")).toEqual([]);
+    expect(
+      normalizeChannelFieldValue("allowed_chat_ids", [-100123, "42"]),
+    ).toEqual(["-100123", "42"]);
+    for (const invalid of ["@group", "1.2", "-", "1e3"]) {
+      expect(() =>
+        normalizeChannelFieldValue("allowed_chat_ids", invalid),
+      ).toThrow();
+    }
+    expect(() =>
+      normalizeChannelFieldValue("allowed_user_ids", "-42"),
+    ).toThrow();
+  });
 });
 
 describe("partitionChannelKeys", () => {
-  it("hides telegram until expanded unless already configured", () => {
-    expect(
-      partitionChannelKeys(["weixin", "telegram", "mqtt"], new Set()),
-    ).toEqual({
+  it("keeps every catalogue key featured after the whitelabel crop", () => {
+    expect(partitionChannelKeys(["weixin", "mqtt"], new Set())).toEqual({
       featured: ["weixin", "mqtt"],
-      more: ["telegram"],
+      more: [],
     });
     expect(
-      partitionChannelKeys(
-        ["weixin", "telegram", "mqtt"],
-        new Set(["telegram"]),
-      ),
+      partitionChannelKeys(["weixin", "mqtt"], new Set(["weixin"])),
     ).toEqual({
-      featured: ["weixin", "telegram", "mqtt"],
+      featured: ["weixin", "mqtt"],
       more: [],
     });
   });
@@ -166,108 +164,6 @@ describe("normalizeQqGroupContextConfig", () => {
   });
 });
 
-describe("Telegram configuration", () => {
-  it("exposes typed activation and streaming choices with Gateway defaults", () => {
-    const fields = CHANNEL_FIELDS.telegram!;
-    expect(fields.find((f) => f.name === "group_activation")).toMatchObject({
-      type: "select",
-      options: ["always", "mention", "mention_or_reply"],
-      defaultValue: "always",
-      legacyDefaultValue: "always",
-    });
-    expect(fields.find((f) => f.name === "topic_isolation")).toMatchObject({
-      type: "switch",
-      defaultValue: false,
-      legacyDefaultValue: false,
-    });
-    expect(fields.find((f) => f.name === "edited_messages")?.defaultValue).toBe(
-      false,
-    );
-    expect(fields.find((f) => f.name === "streaming_mode")?.options).toEqual([
-      "off",
-      "auto",
-      "edit",
-      "draft",
-    ]);
-  });
-
-  it("serializes signed chat IDs as exact strings without weakening user ID validation", () => {
-    expect(
-      normalizeChannelFieldValue(
-        "allowed_chat_ids",
-        "-1001234567890123456,42 -1001234567890123456",
-      ),
-    ).toEqual(["-1001234567890123456", "42"]);
-    expect(normalizeChannelFieldValue("allowed_chat_ids", "")).toEqual([]);
-    expect(
-      normalizeChannelFieldValue("allowed_chat_ids", [-100123, "42"]),
-    ).toEqual(["-100123", "42"]);
-    for (const invalid of ["@group", "1.2", "-", "1e3"]) {
-      expect(() =>
-        normalizeChannelFieldValue("allowed_chat_ids", invalid),
-      ).toThrow();
-    }
-    expect(() =>
-      normalizeChannelFieldValue("allowed_user_ids", "-42"),
-    ).toThrow();
-  });
-});
-
-describe("Slack and WhatsApp configuration", () => {
-  it("exposes Slack and dual-mode WhatsApp in more channels", () => {
-    expect(CHANNEL_KEYS).toContain("slack");
-    expect(CHANNEL_KEYS).toContain("whatsapp");
-    expect(partitionChannelKeys(["slack", "whatsapp"], new Set()).more).toEqual(
-      ["slack", "whatsapp"],
-    );
-    expect(hasRequiredCredentials("slack", { bot_token: "xoxb-123" })).toBe(
-      true,
-    );
-    expect(hasRequiredCredentials("slack", {})).toBe(false);
-    expect(
-      hasRequiredCredentials("whatsapp", {
-        provider: "cloud",
-        access_token: "EAAB",
-        phone_number_id: "123",
-      }),
-    ).toBe(true);
-    expect(
-      hasRequiredCredentials("whatsapp", {
-        provider: "waha",
-        bridge_url: "http://127.0.0.1:3000",
-      }),
-    ).toBe(true);
-    expect(hasRequiredCredentials("whatsapp", { provider: "waha" })).toBe(
-      false,
-    );
-
-    const slackFields = CHANNEL_FIELDS.slack!;
-    expect(slackFields.find((f) => f.name === "reply_broadcast")).toMatchObject(
-      {
-        type: "select",
-        options: ["off", "first", "all"],
-        optionLabelPrefix: "channels.slackReplyBroadcastOption_",
-        defaultValue: "first",
-        legacyDefaultValue: "first",
-      },
-    );
-    expect(
-      slackFields.find((f) => f.name === "thread_follow_up"),
-    ).toMatchObject({
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    });
-    expect(
-      slackFields.find((f) => f.name === "fetch_thread_context"),
-    ).toMatchObject({
-      type: "switch",
-      defaultValue: true,
-      legacyDefaultValue: true,
-    });
-  });
-});
-
 describe("plugin channel catalogue reconciliation", () => {
   it("replaces metadata, removes disabled kinds and preserves builtins", () => {
     const entry = {
@@ -284,7 +180,7 @@ describe("plugin channel catalogue reconciliation", () => {
       expect((CHANNEL_LABELS as Record<string, string>).acme).toBe("Updated");
       replacePluginChannelKinds([]);
       expect(CHANNEL_KEYS).not.toContain("acme");
-      expect(CHANNEL_KEYS).toContain("telegram");
+      expect(CHANNEL_KEYS).toContain("mqtt");
     } finally {
       replacePluginChannelKinds([]);
     }

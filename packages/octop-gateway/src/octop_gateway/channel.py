@@ -46,7 +46,14 @@ from octop_gateway.models import (
     VideoContent,
 )
 from octop_gateway.push_routing import strip_ephemeral_push_meta
-from octop_gateway.utils import Debouncer, close_event_stream, extract_media, extract_text, merge_messages
+from octop_gateway.utils import (
+    Debouncer,
+    close_event_stream,
+    create_verified_ssl_context,
+    extract_media,
+    extract_text,
+    merge_messages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -417,7 +424,11 @@ class BaseChannel(ABC):
     async def _ensure_http(self) -> aiohttp.ClientSession:
         """Get or create a shared aiohttp session."""
         if self._http is None or self._http.closed:
-            self._http = aiohttp.ClientSession()
+            self._http = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(
+                    ssl=create_verified_ssl_context()
+                )
+            )
         return self._http
 
     async def _close_http(self) -> None:
