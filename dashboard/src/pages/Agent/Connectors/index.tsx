@@ -58,6 +58,7 @@ import { ConnectorCard } from "./ConnectorCard";
 import { AgentlyAuth } from "./AgentlyAuth";
 import { ConnectorInstanceCard } from "./ConnectorInstanceCard";
 import { CustomMcpDrawer } from "./CustomMcpDrawer";
+import { CustomMcpTab } from "./CustomMcpTab";
 import {
   INLINE_CREDENTIAL_GUIDE_KINDS,
   HIDE_INLINE_FIELD_GUIDE_KINDS,
@@ -2739,11 +2740,12 @@ function ConnectorConfigDrawer({
   );
 }
 
-type ConnectorTab = "enabled" | "builtin";
+type ConnectorTab = "enabled" | "builtin" | "custom";
 
 const CONNECTOR_TABS: TabBarItem<ConnectorTab>[] = [
   { key: "enabled", labelKey: "connectors.tabEnabled" },
   { key: "builtin", labelKey: "connectors.tabBuiltin" },
+  { key: "custom", labelKey: "connectors.tabCustom" },
 ];
 
 export default function ConnectorsPage() {
@@ -2761,6 +2763,9 @@ export default function ConnectorsPage() {
     serverName: string | null;
     avatarUrl: string | null;
   }>({ open: false, serverName: null, avatarUrl: null });
+  const [customFocusServerName, setCustomFocusServerName] = useState<
+    string | null
+  >(null);
   const { catalog, instances, loading, refresh } = useConnectorInstances();
   const user = useCurrentUser();
   const canAddCustom = userCan(user, "connector_custom");
@@ -2962,7 +2967,9 @@ export default function ConnectorsPage() {
         />
       }
     >
-      {resolvedConnectorTab === "enabled" ? (
+      {resolvedConnectorTab === "custom" ? (
+        <CustomMcpTab focusServerName={customFocusServerName} />
+      ) : resolvedConnectorTab === "enabled" ? (
         loading ? (
           <div className={styles.loadingState}>
             <Spin />
@@ -3076,11 +3083,8 @@ export default function ConnectorsPage() {
                         )}
                         onEdit={(item) => {
                           if (item.kind === "custom-mcp") {
-                            setCustomDrawer({
-                              open: true,
-                              serverName: item.mcp_server_name,
-                              avatarUrl: item.avatar_url ?? null,
-                            });
+                            setCustomFocusServerName(item.mcp_server_name);
+                            setActiveTab("custom");
                             return;
                           }
                           const entry = catalog.find(

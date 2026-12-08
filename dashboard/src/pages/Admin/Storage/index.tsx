@@ -22,9 +22,10 @@ import {
 import { StorageBackendCard } from "./StorageBackendCard";
 import { StorageTypeCard } from "./StorageTypeCard";
 import { StorageBackendDrawer } from "./StorageBackendModal";
+import { SandboxPanel } from "./SandboxPanel";
 import styles from "./storage.module.less";
 
-type TabKey = "my" | "types";
+type TabKey = "my" | "types" | "sandbox";
 
 export default function AdminStoragePage() {
   const { t } = useTranslation();
@@ -208,6 +209,11 @@ export default function AdminStoragePage() {
             key: "types",
             label: t("storage.supportedTypes"),
             children: typesContent,
+          },
+          {
+            key: "sandbox",
+            label: t("storage.sandboxTab"),
+            children: <SandboxPanel />,
           },
         ]}
       />

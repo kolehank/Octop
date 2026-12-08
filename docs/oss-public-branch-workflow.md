@@ -201,6 +201,27 @@ git merge-file -p <theirs> <base> <ours> > <dest>
 - 移除范围仅限 **Octop 侧**（探测/目录/设置页/词条）；`packages/octop-harness`（上游库）保留全部 provider，避免与上游未来 merge 冲突。
 - 既有 `tests/unit/utils/test_search_probe.py` 与 `tests/integration/test_search_api.py` 已断言 brave/google `invalid_config`，是保护性用例。
 
+### 10.4b 白标边界：哪些保留 `octop`、哪些改 `agentbuddy`（2026-12-05 前端测试教训）
+
+**必须保留 `octop`（跨包协议契约，前端/后端/harness 共享，改名会断链）：**
+
+- Skill 前置元数据命名空间：`metadata.octop`（harness 读取；`dashboard/src/pages/Agent/Skills/skillMarkdown.ts` 只解析 `octop:`）。
+  **不要**把 SKILL.md 的 frontmatter 改成 `metadata.agentbuddy`。
+- 协议响应头 `X-Octop-*`：MCP 空间头（`memory_shared_access.py`）、usage 导出分页头等，属对外/跨包契约。
+- 内部握手 env（`OCTOP_HISTORY_V2_ENABLED` 等）与特定 internal 通道名。
+- 参考注释：`docs/oss-public-branch-workflow.md` §10.4b 是唯一权威清单，改名前先查这里。
+
+**必须改为 `agentbuddy`（产品面，改错会影响白标与前后端一致）：**
+
+- **认证相关响应头必须前后端同改**：`X-Agentbuddy-Access-Token`（`src/octop/api/deps.py` 与 `dashboard/src/api/request.ts` 的 `ACCESS_TOKEN_RESPONSE_HEADER`）。
+  只改一端会让 token 续期失效（v1.2.1 实测 bug：后端已改、前端未改 → renew 后拿不到新 token）。
+- 错误码前缀 `agentbuddy:agent_errors.*`（后端 `i18n/domains/agents.py` `_START_ERROR_PREFIX`，前端 `utils/agentError.ts` `MODEL_CONFIG_KEYS` 同前缀）。
+- localStorage 键、事件名、CSS class 前缀（如 `agentbuddy-linux-controls`）。
+
+**统一规则**：涉及**跨仓库/跨包解析的格式**（frontmatter、MCP 头、协议头）保留 `octop`；
+**单仓库内自用命名**（存储键、class、错误前缀、响应头）改 `agentbuddy`。
+改动后跑 `grep -rn "X-Octop-\|metadata:.*agentbuddy\|agentbuddy:\|octop:"` 自查，并跑前端 vitest 确认没有断言与实现错位。
+
 ### 10.5 CI 验证流程
 
 - 推 `origin/oss` **不会**触发 CI（`ci.yml` 只监听 `pull_request`；`release.yml` 只监听 `v*` tag）。
@@ -220,6 +241,30 @@ cd dashboard && npx tsc -b && cd ../bigscreen && npx tsc -b
 ```
 
 - 版本号 sync 后跟上游（发版时单独 bump）；oss 的 CHANGELOG 历史未随 merge 并入，发版时整理。
+
+### 10.7 正式发版与修复回流（2026-12-05 v1.2.1 实测）
+
+**发版链路（已核实的固定流程）**：`oss → release/x.y.z → PR → main(merge commit) → main 打 v* tag → 4 个 workflow → sync main→develop`。
+
+1. 从 `oss` 切 release 分支；**先 `git merge origin/main` 对齐 main 未回流的发布修复**（如 office UTF-8 修复），
+   版本号类冲突取 ours（新版本），CHANGELOG 两边都保留 —— 不先对齐会让 PR 冲突或丢修复。
+2. 补 CHANGELOG 条目 → 开 PR（`--base main`）→ 等 CI 全绿（ci.yml 只认 pull_request）。
+3. **merge commit 合并**（不能 squash，main 要能 reconcile）。
+4. **手动在 main tip 打 tag**：auto-tag-on-release.yml 监听 `pull_request_target`，在本 fork 上
+   （受限环境）会 `startup_failure`，**不要等它**；`git tag -a v$VER origin/main && git push origin v$VER`。
+5. tag 触发 Release / Docker Publish / Offline Wheel Bundle / Octop Desktop Package；
+   Release 完成后自动 dispatch sync-main-to-develop（main → kolehank develop）。
+6. **修复回流（务必做）**：合并回 main 后，release 分支相对 oss 的增量（产品性修复如 request.ts、
+   测试白标修正、codeql 豁免等）要 merge 回 oss（release 基于 oss，merge 干净），oss 再走 §4 第 ③ 步进 develop。
+   不做回流，下次同步会把修复丢掉。
+
+**本次发版教训（别再踩）**：
+
+- **不要在 oss 上打验证 tag**：曾为“跑一下 CI”在 oss 打 v1.2.1，生成了指向非 main 的 Release，
+  后续必须删 tag + 删 Release 重走正式流程。验证 CI 用 PR（`--base main --head oss`，只验证不合并）。
+- **fork 的 GitHub Actions 默认禁用**：Settings → Actions → General → Allow 开启，否则 push tag 不触发任何 workflow
+  （workflow_dispatch 返回 422 "Actions has been disabled"）。开启前所有 CI 验证只能本地跑。
+- 打 tag 前确认 `v$VER` 不存在（`git ls-remote origin refs/tags/v$VER`）——auto-tag 遇已存在 tag 会 skip。
 
 ## 11. 本地提交门禁（.githooks/pre-commit）
 

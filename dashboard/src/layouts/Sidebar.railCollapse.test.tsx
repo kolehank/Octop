@@ -87,8 +87,14 @@ describe("nav rail fold control", () => {
 
   it("does not cover the mark when the rail is collapsed", () => {
     renderSidebar({ collapsed: true });
+    // The mark itself is the expand control in collapsed mode; no separate
+    // fold button sits on top of it.
+    const expand = screen.getByRole("button", {
+      name: /展开导航栏/,
+    });
+    expect(expand.querySelector("img[alt='agentbuddy']")).toBeTruthy();
     expect(
-      screen.queryByRole("button", { name: /收起导航栏|展开导航栏/ }),
+      screen.queryByRole("button", { name: /收起导航栏/ }),
     ).not.toBeInTheDocument();
   });
 
