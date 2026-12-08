@@ -51,11 +51,11 @@ describe("plugin presentation metadata", () => {
   });
 
   it("rejects builtin metadata overrides", () => {
-    const original = catalogue.CHANNEL_LABELS.telegram;
+    const original = catalogue.CHANNEL_LABELS.mqtt;
     expect(
-      catalogue.registerPluginChannelKind({ ...entry, kind: "telegram" }),
+      catalogue.registerPluginChannelKind({ ...entry, kind: "mqtt" }),
     ).toBe(false);
-    expect(catalogue.CHANNEL_LABELS.telegram).toBe(original);
+    expect(catalogue.CHANNEL_LABELS.mqtt).toBe(original);
   });
 
   it("overlays a runtime legacy entry and restores all its presentation state", () => {

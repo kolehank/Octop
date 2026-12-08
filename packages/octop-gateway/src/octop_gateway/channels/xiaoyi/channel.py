@@ -40,7 +40,7 @@ from octop_gateway.models import (
     TextContent,
     VideoContent,
 )
-from octop_gateway.utils import close_event_stream
+from octop_gateway.utils import close_event_stream, create_verified_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,8 @@ class _XiaoyiConnection:
             kwargs: dict[str, Any] = {"headers": headers, "timeout": ws_timeout}
             if self._ssl is not None:
                 kwargs["ssl"] = self._ssl
+            else:
+                kwargs["ssl"] = create_verified_ssl_context()
             self._ws = await self._session.ws_connect(self.ws_url, **kwargs)
             self.connected = True
             await self._send_init_message()
