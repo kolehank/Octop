@@ -84,11 +84,13 @@ const SEARCH_PROVIDERS: SearchProvider[] = [
     configured: false,
   },
   {
-    id: "brave",
-    name: "Brave Search",
-    descriptionKey: "setupWizard.search.providers.brave.desc",
-    docs_url: "https://api.search.brave.com/",
-    settingsFields: [{ name: "BRAVE_API_KEY", type: "secret", storage: "env" }],
+    id: "doubao",
+    name: "Doubao Search",
+    descriptionKey: "setupWizard.search.providers.doubao.desc",
+    docs_url: "https://console.volcengine.com/search-infinity/web-search",
+    settingsFields: [
+      { name: "DOUBAO_SEARCH_API_KEY", type: "secret", storage: "env" },
+    ],
     configured: false,
   },
   {
@@ -102,19 +104,11 @@ const SEARCH_PROVIDERS: SearchProvider[] = [
     configured: false,
   },
   {
-    id: "google",
-    name: "Google Search",
-    descriptionKey: "setupWizard.search.providers.google.desc",
-    docs_url: "https://programmablesearchengine.google.com/",
-    settingsFields: [
-      { name: "GOOGLE_API_KEY", type: "secret", storage: "env" },
-      {
-        name: "GOOGLE_CSE_ID",
-        type: "secret",
-        storage: "env",
-        hintKey: "setupWizard.search.googleCseIdHint",
-      },
-    ],
+    id: "exa",
+    name: "Exa",
+    descriptionKey: "setupWizard.search.providers.exa.desc",
+    docs_url: "https://dashboard.exa.ai/api-keys",
+    settingsFields: [{ name: "EXA_API_KEY", type: "secret", storage: "env" }],
     configured: false,
   },
   {

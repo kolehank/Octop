@@ -20,6 +20,9 @@
 ### 修复
 - offline 离线包:vite 构建内存上限 2048→4096(exit 134 OOM);wheel 同包双版本去重
 - 移除 cubesandbox 残留引用(manager/adapter/resolver/Dockerfile)
+- 恢复同步时丢失的自研功能:豆包/Exa 搜索渠道模块(doubao.py/exa.py)、存储管理沙箱容器 tab、连接器 custom tab、侧栏收起态点击 logo 展开、搜索设置豆包/Exa 卡片
+- 恢复 volcengine 预置 3D 模型清单(hy-3d-*/tripo-3d-*/hi3d-*/rodin-gen-3d-*),3D 路由可用
+- 修复认证响应头不一致导致 token 续期失效(X-Octop-Access-Token → X-Agentbuddy-Access-Token)
 
 ## [1.2.0] - 2026-11-15
 

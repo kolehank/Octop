@@ -859,7 +859,28 @@ export default function Sidebar({
             isRailCollapsed && styles.brandRowCollapsed,
           )}
         >
-          {brandInner}
+          {isRailCollapsed ? (
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-label={t("layout.expandNav", "展开导航栏")}
+              title={t("layout.expandNav", "展开导航栏")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: "100%",
+                padding: 0,
+                border: "none",
+                background: "transparent",
+                cursor: "pointer",
+              }}
+            >
+              {brandInner}
+            </button>
+          ) : (
+            brandInner
+          )}
           {navFoldButton}
         </div>
         <div
