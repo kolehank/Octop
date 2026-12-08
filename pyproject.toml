@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "octop"
-version = "1.2.1"
+version = "1.2.2"
 description = "Smarter self-hosted AI assistant for multiple users and agents, built on octop-harness"
 readme = "README.md"
 license = { text = "MIT" }
@@ -31,6 +31,9 @@ dependencies = [
     "octop-gateway>=1.0.6",
     "cryptography>=41",
     "aiohttp>=3.10",
+    # 离线/内网机常缺系统 CA(/etc/ssl/cert.pem),certifi 捆一个可移植的
+    # cacert.pem,网关 TLS 兜底与 install-offline 的 SSL_CERT_FILE 注入都靠它。
+    "certifi>=2024.2",
     # The socks extra pulls in socksio. Without it httpx raises ImportError as
     # soon as a client is built under a SOCKS ALL_PROXY, so every LLM call fails.
     "httpx[socks]>=0.27",

@@ -50,7 +50,7 @@ from octop_gateway.models import (
     VideoContent,
 )
 from octop_gateway.push_routing import alias_subject_fields
-from octop_gateway.utils import extract_media, extract_text
+from octop_gateway.utils import create_verified_ssl_context, extract_media, extract_text
 
 logger = logging.getLogger(__name__)
 
@@ -296,7 +296,10 @@ async def fetch_whatsapp_bridge_qr(
     headers = _bridge_headers(mode, api_key)
 
     owns_session = http is None
-    client = http or aiohttp.ClientSession(timeout=_BRIDGE_HTTP_TIMEOUT)
+    client = http or aiohttp.ClientSession(
+        timeout=_BRIDGE_HTTP_TIMEOUT,
+        connector=aiohttp.TCPConnector(ssl=create_verified_ssl_context()),
+    )
     try:
         if mode == "evolution":
             async with client.get(f"{base}/instance/connect/{session}", headers=headers) as resp:
@@ -411,7 +414,10 @@ async def check_whatsapp_bridge_status(
     headers = _bridge_headers(mode, api_key)
 
     owns_session = http is None
-    client = http or aiohttp.ClientSession(timeout=_BRIDGE_HTTP_TIMEOUT)
+    client = http or aiohttp.ClientSession(
+        timeout=_BRIDGE_HTTP_TIMEOUT,
+        connector=aiohttp.TCPConnector(ssl=create_verified_ssl_context()),
+    )
     try:
         if mode == "evolution":
             async with client.get(f"{base}/instance/connectionState/{session}", headers=headers) as resp:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import ssl
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +17,7 @@ from octop_gateway.models import (
     InboundMessage,
     TextContent,
 )
+from octop_gateway.utils import create_verified_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +127,7 @@ class MQTTChannel(BaseChannel):
             self._client.username_pw_set(self._config.username, self._config.password)
 
         if self._config.tls_enabled:
-            ssl_context = ssl.create_default_context()
+            ssl_context = create_verified_ssl_context()
             if self._config.tls_ca_pem:
                 ssl_context.load_verify_locations(cadata=self._config.tls_ca_pem)
             elif self._config.tls_ca_certs:
