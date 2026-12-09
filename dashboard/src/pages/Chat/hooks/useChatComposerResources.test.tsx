@@ -777,7 +777,10 @@ describe("useChatComposerResources — connectorsReady & new-chat promotion (#32
   });
 
   it("keeps newly applied expert MCP defaults when a new chat promotes to a real thread", async () => {
-    localStorage.setItem("octop:chat-connectors:expertA", JSON.stringify([]));
+    localStorage.setItem(
+      "agentbuddy:chat-connectors:expertA",
+      JSON.stringify([]),
+    );
     agentState.agents = [{ agent_id: "expertA", mcp_servers: ["c1"] }];
 
     const { result, rerender } = renderHook(

@@ -36,3 +36,13 @@ paths-ignore:
   #   https; this is a routing lookup, not a URL sanitizer, so the substring
   #   rule is spurious here.
   - src/octop/infra/agents/providers/reasoning.py
+  # - chat/routes.py streams error payloads over SSE (hitl resume / polish /
+  #   trajectory) to the *authenticated* dashboard session so the client can
+  #   explain why a resume failed; same contract as connectors.py and
+  #   browser/env.py below. Internal stack details were already removed from
+  #   the HITL coordinator error events.
+  - src/octop/api/routers/chat/routes.py
+  # - agents/security/shared_asset_guard.py only *compares* resolved workspace
+  #   paths (symlink/prefix containment checks); it never opens or writes the
+  #   target, so the value is read-only input to a guard decision.
+  - src/octop/infra/agents/security/shared_asset_guard.py
