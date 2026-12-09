@@ -20,6 +20,7 @@
 - 离线打包修复:根包显式依赖 certifi;构建闸门强制打包 certifi wheel;install-offline
   将 venv/bin/octop 统一包装为注入 SSL_CERT_FILE 的入口 wrapper(SQLite LD_LIBRARY_PATH
   兼容注入并入同一 wrapper)
+- 新建对话发出第一条消息后，仍保留已选模型、连接器、知识库、对话模式和审批策略。
 
 ## [1.2.1] - 2026-12-05
 
@@ -1082,3 +1083,4 @@
 
 ### 移除
 - 移除模型配置提示弹窗、旧聊天流模块、slash 上下文与附件签名测试
+
