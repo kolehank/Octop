@@ -52,7 +52,6 @@ def test_filesystem_missing_root(tmp_path: Path) -> None:
     assert result.get("message_key") == "probe_roundtrip_ok"
 
 
-
 def test_docker_probe_spec_injects_test_ids() -> None:
     agent = _docker_probe_spec(_row(kind="docker", bucket="python:3.12-slim"))
     assert agent is not None

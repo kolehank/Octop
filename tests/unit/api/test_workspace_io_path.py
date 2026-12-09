@@ -224,11 +224,11 @@ def test_is_authorized_workspace_root_enforces_server_default_or_user_root(
     user_project = user_root / "proj"
     user_project.mkdir(parents=True)
     scoped_root = tmp_path / "scoped-jail"
-    scoped_ws = scoped_root / ".octop" / "workspaces" / "agentA"
+    scoped_ws = scoped_root / ".agentbuddy" / "workspaces" / "agentA"
     scoped_ws.mkdir(parents=True)
     scoped_cfg = {
         "backend": {"type": "local_shell", "root_dir": str(scoped_root), "virtual_mode": True},
-        "workspace_dir": "/.octop/workspaces/agentA",
+        "workspace_dir": "/.agentbuddy/workspaces/agentA",
     }
 
     # Without allowed_root: server-assigned dirs (and scoped server-assigned dir) pass; arbitrary dirs fail.

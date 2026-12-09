@@ -41,11 +41,6 @@ def _cube_scope(cfg: dict[str, Any]) -> str | None:
     return None
 
 
-def cube_spec_scope(spec: dict[str, Any]) -> str:
-    """Effective CubeSandbox scope of a spec: ``agent`` unless ``user`` is set."""
-    return _cube_scope(spec) or "agent"
-
-
 def _parse_config_json(row: BackendRow) -> dict[str, Any]:
     if not row.config_json:
         return {}
@@ -168,7 +163,6 @@ def row_to_backend_spec(row: BackendRow) -> dict[str, Any] | None:
         spec = {"type": "docker", "image": str(image)}
         apply_docker_cfg_keys(spec, cfg)
         return spec
-
 
     if kind == "opensandbox":
         image = cfg.get("image") or row.bucket or _DEFAULT_OPENSANDBOX_IMAGE

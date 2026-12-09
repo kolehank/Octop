@@ -8,7 +8,18 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from octop_gateway.models import (import os
+from octop_gateway.models import (
+    AudioContent,
+    ContentPart,
+    ContentType,
+    FileContent,
+    ImageContent,
+    InboundMessage,
+    TextContent,
+    VideoContent,
+)
+
+import os
 import ssl
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -96,17 +107,6 @@ _MEDIA_TYPES = frozenset({ContentType.IMAGE, ContentType.VIDEO, ContentType.AUDI
 # ---------------------------------------------------------------------------
 # Content inspection helpers
 # ---------------------------------------------------------------------------
-
-
-    AudioContent,
-    ContentPart,
-    ContentType,
-    FileContent,
-    ImageContent,
-    InboundMessage,
-    TextContent,
-    VideoContent,
-)
 
 logger = logging.getLogger(__name__)
 STREAM_CLOSE_TIMEOUT = 5.0

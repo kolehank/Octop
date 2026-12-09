@@ -70,12 +70,6 @@ _OCTOP_BUILTIN_RUNNERS: dict[str, dict[str, Any]] = {
         "trusted": True,
         "tool_parse_mode": "update_detail",
     },
-    "antigravity": {
-        "command": "agy",
-        "args": ["acp"],
-        "trusted": True,
-        "tool_parse_mode": "update_detail",
-    },
 }
 
 

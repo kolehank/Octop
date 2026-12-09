@@ -715,15 +715,14 @@ async def terminal_ws(
                     if not session.closed:
                         await _destroy_session(session, cancel_pump=True)
                     return
-                elif kind == "resize":
-                    if not session.closed:
-                        try:
-                            new_cols = int(msg.get("cols") or 80)
-                            new_rows = int(msg.get("rows") or 24)
-                        except (TypeError, ValueError):
-                            continue
-                        session.cols, session.rows = new_cols, new_rows
-                        _set_winsize(session.master_fd, new_cols, new_rows)
+                elif kind == "resize" and not session.closed:
+                    try:
+                        new_cols = int(msg.get("cols") or 80)
+                        new_rows = int(msg.get("rows") or 24)
+                    except (TypeError, ValueError):
+                        continue
+                    session.cols, session.rows = new_cols, new_rows
+                    _set_winsize(session.master_fd, new_cols, new_rows)
 
         # Race reader vs writer; whichever finishes first triggers shutdown
         # (matches the original proactive-close behaviour when the shell exits).

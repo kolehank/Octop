@@ -94,7 +94,6 @@ from octop.infra.agents.settings.runtime_limits import (
 from octop.infra.agents.settings.runtime_limits import (
     resolve_context_max_tokens as config_context_max_tokens,
 )
-from octop.infra.backend.adapter import cube_spec_scope
 from octop.infra.backend.docker_spec import (
     enrich_docker_backend_spec,
     inject_docker_global_environment,
@@ -682,7 +681,6 @@ class AgentManager:
         self._tool_guard_rules = ToolGuardRulesStore(paths=paths, settings=repos.settings_repo)
         self._providers = ProviderStore(
             provider_repo=repos.provider_repo,
-            paths=paths,
         )
         self._host_models = HostModelFactory()
         self._model_health = ModelHealthRegistry()
@@ -731,10 +729,7 @@ class AgentManager:
         self._tool_guard_rules = ToolGuardRulesStore(
             paths=self._paths, settings=repos.settings_repo
         )
-        self._providers = ProviderStore(
-            provider_repo=repos.provider_repo,
-            paths=self._paths,
-        )
+        self._providers = ProviderStore(provider_repo=repos.provider_repo)
         self._connector_svc = ConnectorService(
             repo=repos.connector_repo,
             secret_repo=repos.secret_repo,
@@ -4776,7 +4771,6 @@ class AgentManager:
     @staticmethod
     def _spec_is_opensandbox(spec: Any) -> bool:
         return isinstance(spec, dict) and str(spec.get("type") or "").lower() == "opensandbox"
-
 
     def _prepare_docker_backend(self, backend: Any, row: AgentRow) -> Any:
         """Inject Octop docker defaults (prefix / agent_id / username) without overwrite."""

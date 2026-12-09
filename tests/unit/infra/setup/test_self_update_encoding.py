@@ -136,9 +136,9 @@ def test_version_probe_ignores_utf8_noise_and_rejects_bad_payload(
     assert self_update.get_version_in_dir(sys.executable, str(tmp_path)) == "1.0.2b5"
 
     noise = "路径噪声：中文\n".encode()
-    payload = noise + b'__OCTOP_PROBE__"1.0.2b5"'
+    payload = noise + b'__AGENTBUDDY_PROBE__"1.0.2b5"'
     assert self_update._version_from_probe_stdout(payload) == "1.0.2b5"
-    broken = b'__OCTOP_PROBE__"1.0.2b5\xff"'
+    broken = b'__AGENTBUDDY_PROBE__"1.0.2b5\xff"'
     assert self_update._version_from_probe_stdout(broken) is None
     assert self_update._decode_version_stdout(b"1.0.2b5\xff") is None
     assert self_update._decode_version_stdout(b"1.0.2b5\n") == "1.0.2b5"

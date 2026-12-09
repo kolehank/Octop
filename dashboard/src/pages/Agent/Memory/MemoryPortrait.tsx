@@ -55,7 +55,7 @@ export default function MemoryPortrait({
           label={t("memory.portrait.figure", "由记忆纹路组成的人像")}
         />
         <div className={styles.content}>
-          <h3>{t("memory.portrait.headline", "Octop 记住的你")}</h3>
+          <h3>{t("memory.portrait.headline", "agentbuddy 记住的你")}</h3>
           {loading ? (
             <Skeleton active title={false} paragraph={{ rows: 2 }} />
           ) : (

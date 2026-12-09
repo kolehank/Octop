@@ -24,6 +24,7 @@ import EpisodesList from "./EpisodesList";
 import MemoryTree from "./MemoryTree";
 import ProactiveConfig from "./ProactiveConfig";
 import JournalList from "./JournalList";
+import McpAccess from "./McpAccess";
 import MemorySettings from "./MemorySettings";
 import MemoryFocus from "./MemoryFocus";
 import Overview from "./Overview";

@@ -29,7 +29,6 @@ from octop.infra.utils.locale import DEFAULT_LOCALE, resolve_request_locale
 from octop.infra.utils.secret_fields import merge_blank_secrets, redact_mapping
 from octop.infra.utils.subprocess_io import (
     parse_json_lines,
-    parse_subprocess_json_lines,
     read_available_bytes,
 )
 
