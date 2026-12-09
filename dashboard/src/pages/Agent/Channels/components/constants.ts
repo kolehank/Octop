@@ -1,3 +1,4 @@
+import channelCatalog from "../../../../../../src/octop/infra/gateway/channels/catalog.json";
 import qqIcon from "../../../../assets/channels/qq.svg";
 import dingtalkIcon from "../../../../assets/channels/dingtalk.svg";
 import feishuIcon from "../../../../assets/channels/feishu.svg";
@@ -9,10 +10,7 @@ import consoleIcon from "../../../../assets/channels/console.svg";
 import mqttIcon from "../../../../assets/channels/mqtt.png";
 import xiaoyiIcon from "../../../../assets/channels/xiaoyi.png";
 
-/**
- * Catalogue of channel kinds the octop backend's ``ChannelFactory`` knows
- * how to build. Source of truth: ``octop/channels/factory.py``.
- */
+/** The shared catalogue also drives the Python CLI. */
 export type ChannelKey =
   | "feishu"
   | "dingtalk"
@@ -190,17 +188,12 @@ export interface QqGroupContextConfig {
   >;
 }
 
-export const DEFAULT_QQ_GROUP_CONTEXT_CONFIG: QqGroupContextConfig = {
-  enabled: true,
-  visibility: "auto",
-  activation: "mention",
-  history: "recent",
-  history_limit: 10,
-  history_ttl_seconds: 300,
-  clear_after_reply: true,
-  owner_commands_only: true,
-  owner_tools_only: false,
-  owner_ids: [],
+export const DEFAULT_QQ_GROUP_CONTEXT_CONFIG: QqGroupContextConfig =
+  channelCatalog.qqGroup as QqGroupContextConfig;
+
+export const NEW_QQ_GROUP_CONTEXT_CONFIG = {
+  ...DEFAULT_QQ_GROUP_CONTEXT_CONFIG,
+  ...channelCatalog.newQqGroup,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -375,11 +368,11 @@ export const CHANNEL_DISPLAY_CONFIG_KEYS = [
 ] as const;
 
 /** Default per-channel display settings (octop-gateway ChannelConfig). */
-export const DEFAULT_CHANNEL_DISPLAY_CONFIG = {
-  response_mode: "stream" as const,
-  show_thinking: false,
-  show_tool_hints: false,
-} as const;
+export const DEFAULT_CHANNEL_DISPLAY_CONFIG = channelCatalog.display as {
+  readonly response_mode: "stream";
+  readonly show_thinking: false;
+  readonly show_tool_hints: false;
+};
 
 /** Persist QQ C2C stream on, and drop QQ-only leftovers. Other channels unchanged. */
 export function applyQqChannelSaveConfig(

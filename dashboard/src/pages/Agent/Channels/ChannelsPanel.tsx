@@ -20,6 +20,7 @@ import {
   CHANNEL_DISPLAY_CONFIG_KEYS,
   CHANNEL_FIELDS,
   DEFAULT_QQ_GROUP_CONTEXT_CONFIG,
+  NEW_QQ_GROUP_CONTEXT_CONFIG,
   normalizeChannelFieldValue,
   normalizeQqGroupContextConfig,
   partitionChannelKeys,
@@ -195,10 +196,7 @@ export default function ChannelsPanel({ agentId }: ChannelsPanelProps) {
         ),
         ...(kind === "qq"
           ? {
-              group_context: {
-                ...DEFAULT_QQ_GROUP_CONTEXT_CONFIG,
-                owner_tools_only: true,
-              },
+              group_context: { ...NEW_QQ_GROUP_CONTEXT_CONFIG },
             }
           : {}),
       };

@@ -25,10 +25,10 @@ dependencies = [
     # with manylinux2014 builds). Heavy chains live in the [deploy-extra]
     # optional-dependencies group below so the offline legacy bundle can
     # resolve without them (see deploy-legacy there).
-    "octop-harness[web-search-all,docker,observability,acp]>=1.0.14",
+    "octop-harness[web-search-all,docker,observability,acp]>=1.0.15",
     "octop-memory>=1.0.8",
     "lark-oapi>=1.7.3",
-    "octop-gateway>=1.0.6",
+    "octop-gateway>=1.0.7",
     "cryptography>=41",
     "aiohttp>=3.10",
     # 离线/内网机常缺系统 CA(/etc/ssl/cert.pem),certifi 捆一个可移植的
