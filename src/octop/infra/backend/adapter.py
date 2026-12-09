@@ -32,15 +32,6 @@ def storage_backend_kind_agent_resolvable(kind: str) -> bool:
     return (kind or "").lower() in _AGENT_RESOLVABLE_KINDS
 
 
-def _cube_scope(cfg: dict[str, Any]) -> str | None:
-    """Cube only accepts agent or user. ``fixed`` is a Docker scope."""
-    for key in ("sandbox_scope", "octop_scope"):
-        scope = str(cfg.get(key) or "").strip().lower()
-        if scope in {"agent", "user"}:
-            return scope
-    return None
-
-
 def _parse_config_json(row: BackendRow) -> dict[str, Any]:
     if not row.config_json:
         return {}
