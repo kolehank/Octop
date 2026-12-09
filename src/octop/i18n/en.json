@@ -131,7 +131,7 @@
       "reset_pending_ack": "Approval is required again for every tool. This one still needs approve or reject.",
       "rejected_ack": "Rejected. Continuing…",
       "followup_pending": "Another tool is waiting for your approval.",
-      "resume_failed": "Failed to resume after approval: {error}",
+      "resume_failed": "Failed to resume after approval.",
       "pending_title": "Pending tool approvals",
       "pending_empty": "No pending tool approvals in this session.",
       "pending_line": "`{pending_id}` — {count} tool(s)",

@@ -131,7 +131,7 @@
       "reset_pending_ack": "已恢复为每次审批。当前这条仍需要你批准或拒绝。",
       "rejected_ack": "已拒绝，继续处理…",
       "followup_pending": "仍有工具等待您的审批。",
-      "resume_failed": "审批后恢复执行失败：{error}",
+      "resume_failed": "审批后恢复执行失败。",
       "pending_title": "待审批工具",
       "pending_empty": "当前会话没有待审批项。",
       "pending_line": "`{pending_id}` — {count} 个工具",
