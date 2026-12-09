@@ -184,6 +184,10 @@ class AgentlyAuthResponse(BaseModel):
 
 class CustomMcpPutBody(BaseModel):
     servers: dict[str, Any] = Field(default_factory=dict)
+    creating: str | None = Field(
+        default=None,
+        description="Server id the client is creating; rejected when it already exists",
+    )
 
 
 class CustomMcpServerPatchBody(BaseModel):
@@ -799,6 +803,9 @@ async def put_custom_mcp(
     svc = _connector_service(server)
     parent_id = _custom_parent_id(server, user.id)
     before = set(svc.get_custom_servers(user.id))
+    if body.creating and body.creating in before:
+        # Creating must never silently replace an existing server id.
+        _raise_name_taken(body.creating)
     _validate_custom_server_map(server, body.servers)
     try:
         servers = svc.put_custom_servers(user.id, body.servers)

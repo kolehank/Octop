@@ -256,6 +256,41 @@ async def test_custom_name_cannot_duplicate_builtin_connector(env):
     assert custom.json()["error"]["code"] == "CONNECTOR_NAME_TAKEN"
 
 
+async def test_custom_mcp_put_creating_rejects_duplicate_server_id(env):
+    c, _, auth, _ = env
+    server = {
+        "transport": "streamable_http",
+        "url": "https://mcp.example.com/mcp",
+    }
+    put = await c.put(
+        "/api/connectors/custom-mcp",
+        headers=auth,
+        json={"servers": {"dup": server}, "creating": "dup"},
+    )
+    assert put.status_code == 200
+    assert set(put.json()["servers"]) == {"dup"}
+
+    # Creating with an existing id is rejected instead of silently replacing.
+    clash = await c.put(
+        "/api/connectors/custom-mcp",
+        headers=auth,
+        json={"servers": {"dup": server, "other": server}, "creating": "dup"},
+    )
+    assert clash.status_code == 409
+    assert clash.json()["error"]["code"] == "CONNECTOR_NAME_TAKEN"
+    still = await c.get("/api/connectors/custom-mcp", headers=auth)
+    assert still.json()["servers"]["dup"]["url"] == server["url"]
+
+    # Editing (no ``creating``) keeps the full-document replace semantics.
+    edit = await c.put(
+        "/api/connectors/custom-mcp",
+        headers=auth,
+        json={"servers": {"dup": {**server, "url": "https://mcp.example.com/v2"}}},
+    )
+    assert edit.status_code == 200
+    assert edit.json()["servers"]["dup"]["url"] == "https://mcp.example.com/v2"
+
+
 async def test_shared_connector_is_visible_but_not_manageable_by_other_user(env):
     c, _, admin_auth, _ = env
     created = await c.post(
