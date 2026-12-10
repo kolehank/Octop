@@ -1,5 +1,5 @@
 /**
- * Admin Storage Management page — /admin/storage
+ * Admin storage and sandbox page — /admin/storage
  *
  * Tab A, my storage: configured storage backends in a card grid.
  * Tab B, supported types: preset backend type cards; click to configure.
@@ -96,9 +96,8 @@ export default function AdminStoragePage() {
       return (
         <StreamSetupGuide
           wide
-          icon={
-            <OctopEmptyMascot size={120} className={styles.emptyGuideMascot} />
-          }
+          plain
+          icon={<OctopEmptyMascot />}
           title={t("storage.emptyGuideTitle")}
           description={t("storage.emptyGuideDesc")}
           steps={[

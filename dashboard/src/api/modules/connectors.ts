@@ -465,10 +465,10 @@ export const connectorsApi = {
   getCustomMcp: () =>
     request<{ servers: CustomMcpServers }>("/connectors/custom-mcp"),
 
-  putCustomMcp: (servers: CustomMcpServers) =>
+  putCustomMcp: (servers: CustomMcpServers, creating?: string) =>
     request<{ servers: CustomMcpServers }>("/connectors/custom-mcp", {
       method: "PUT",
-      body: JSON.stringify({ servers }),
+      body: JSON.stringify({ servers, creating: creating ?? null }),
     }),
 
   uploadCustomMcpAvatar: (name: string, file: File) => {

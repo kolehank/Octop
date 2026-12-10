@@ -586,6 +586,7 @@ export default function MBTISelector({
         className={styles.mbtiModal}
         style={
           {
+            maxWidth: "calc(100vw - 24px)",
             "--modal-color": selectedType?.color || "#000",
           } as React.CSSProperties
         }
