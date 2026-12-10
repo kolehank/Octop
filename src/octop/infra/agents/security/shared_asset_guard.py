@@ -125,7 +125,7 @@ _WHOLE_WORKSPACE_ARCHIVE_RE = re.compile(
     r"(?:^|[\s'\"(,])(?:\.|\./|\*|\.\*/?|\$PWD|\$\{PWD\})(?:\s|$|['\"),;|&])"
 )
 _WORKSPACE_PREFIX_RE = re.compile(
-    r"^(?:.*/)?(?:\.octop/workspaces|agents)/[^/]+/(.*)$",
+    r"^(?:[^/]+/)*(?:\.octop/workspaces|agents)/[^/]+/(.*)$",
     re.IGNORECASE,
 )
 _WORKSPACE_ROOT_RE = re.compile(

@@ -633,7 +633,14 @@ class HitlChannelCoordinator:
             from octop.infra.gateway.process.processor import discard_agent_file_changes
 
             discard_agent_file_changes(agent_manager, record.agent_id, record.thread_id)
-            yield MessageEvent.error_event(tr("hitl.resume_failed", lang, error=str(exc)))
+            _log.warning(
+                "hitl resume failed (agent=%s thread=%s): %s",
+                record.agent_id,
+                record.thread_id,
+                exc,
+                exc_info=True,
+            )
+            yield MessageEvent.error_event(tr("hitl.resume_failed", lang))
             return
         finally:
             await close_event_stream(resume_stream)
@@ -827,10 +834,16 @@ class HitlChannelCoordinator:
 
             discard_agent_file_changes(agent_manager, ctx.agent_id, thread_id)
             self._restore_sticky(stamps)
+            _log.warning(
+                "hitl slash-resolution failed (thread=%s): %s",
+                thread_id,
+                exc,
+                exc_info=True,
+            )
             if record is None and not had_output:
                 yield MessageEvent.text(tr("hitl.none_pending", lang))
             else:
-                yield MessageEvent.error_event(tr("hitl.resume_failed", lang, error=str(exc)))
+                yield MessageEvent.error_event(tr("hitl.resume_failed", lang))
             return
 
         finally:
