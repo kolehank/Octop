@@ -285,10 +285,23 @@ export function CustomMcpDrawer({
     const { servers } = await connectorsApi.getCustomMcp();
     const next: CustomMcpServers = { ...servers };
     if (serverName && serverName !== name) {
+      // Rename: the new id must not collide with another saved server.
+      if (servers[name]) {
+        message.warning(
+          t("connectors.customMcp.duplicateName", "服务器 ID 不能重复"),
+        );
+        return false;
+      }
       delete next[serverName];
+    } else if (!serverName && servers[name]) {
+      // Create: never silently replace an existing server with the same id.
+      message.warning(
+        t("connectors.customMcp.duplicateName", "服务器 ID 不能重复"),
+      );
+      return false;
     }
     next[name] = spec;
-    await connectorsApi.putCustomMcp(next);
+    await connectorsApi.putCustomMcp(next, serverName ? undefined : name);
     if (pendingFile) {
       try {
         const uploaded = await connectorsApi.uploadCustomMcpAvatar(

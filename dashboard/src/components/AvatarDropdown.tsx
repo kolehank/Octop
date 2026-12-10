@@ -44,7 +44,8 @@ import { isSsoPopupMessage, openSsoPopup } from "../utils/ssoPopup";
 import { useUserRole } from "../hooks/useUserRole";
 import { useIsMobile } from "../hooks/useIsMobile";
 import ThemeSwitcher from "./ThemeSwitcher";
-import PaletteSwitcher from "./PaletteSwitcher";
+
+const PaletteSwitcher = lazy(() => import("./PaletteSwitcher"));
 import type { OctopUser } from "../api/modules/auth";
 import { useLayoutMode } from "../context/LayoutModeContext";
 import type { LayoutMode } from "../layouts/layoutModeStorage";
@@ -583,7 +584,11 @@ export default function AvatarDropdown({
             {t("account.paletteHint")}
           </p>
         </div>
-        <PaletteSwitcher />
+        {settingsOpen ? (
+          <Suspense fallback={<div style={{ height: 42 }} aria-hidden />}>
+            <PaletteSwitcher />
+          </Suspense>
+        ) : null}
       </section>
 
       {ssoRows.length > 0 && (

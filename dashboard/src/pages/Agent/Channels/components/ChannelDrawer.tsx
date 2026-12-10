@@ -128,6 +128,7 @@ type QrPhase =
       phase: "feishu_done";
       appId: string;
       appSecret: string;
+      openId?: string;
       botName?: string;
       manageUrl?: string;
     }
@@ -922,7 +923,10 @@ export function ChannelDrawer({
   };
 
   // ── Feishu Flow ─────────────────────────────────────────────────────────
-  const startFeishuCreator = async (platform: "feishu" | "lark" = "feishu") => {
+  const startFeishuCreator = async (
+    platform: "feishu" | "lark" = "feishu",
+    replace = false,
+  ) => {
     stopPolling();
     const session = qrSessionRef.current;
     setQrState({
@@ -930,7 +934,7 @@ export function ChannelDrawer({
       message: t("channels.feishuCreating"),
     });
     try {
-      await channelApi.feishuBotCreatorStart(agentId, { platform });
+      await channelApi.feishuBotCreatorStart(agentId, { platform, replace });
       if (session !== qrSessionRef.current) return;
     } catch (e: unknown) {
       if (session !== qrSessionRef.current) return;
@@ -961,6 +965,7 @@ export function ChannelDrawer({
             phase: "feishu_done",
             appId: poll.app_id,
             appSecret: poll.app_secret,
+            openId: typeof data.open_id === "string" ? data.open_id : undefined,
             botName: data.bot_name as string | undefined,
             manageUrl: data.manage_url as string | undefined,
           });
@@ -1144,6 +1149,7 @@ export function ChannelDrawer({
         config: mergeDisplayConfig({
           app_id: s.appId,
           app_secret: s.appSecret,
+          ...(s.openId ? { open_id: s.openId } : {}),
         }),
       };
     }
@@ -1644,7 +1650,7 @@ export function ChannelDrawer({
               marginTop: 4,
               visibility: s.phase === "feishu_qr" ? "visible" : "hidden",
             }}
-            onClick={() => void startFeishuCreator()}
+            onClick={() => void startFeishuCreator("feishu", true)}
           >
             {t("channels.qrRegenerate")}
           </Button>
@@ -1659,6 +1665,7 @@ export function ChannelDrawer({
           mergeDisplayConfig({
             app_id: s.appId,
             app_secret: s.appSecret,
+            ...(s.openId ? { open_id: s.openId } : {}),
           }),
           true,
         );
@@ -1695,7 +1702,7 @@ export function ChannelDrawer({
             message={s.reason}
             style={{ width: "100%", marginBottom: 12 }}
           />
-          <Button onClick={() => void startFeishuCreator()}>
+          <Button onClick={() => void startFeishuCreator("feishu", true)}>
             {t("channels.qrRegenerate")}
           </Button>
         </div>
