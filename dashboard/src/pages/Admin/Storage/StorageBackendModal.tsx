@@ -46,6 +46,7 @@ function JsonConfigEditor({
       <CodeEditor
         path="storage-backend-config.json"
         language="json"
+        height="218px"
         value={value ?? ""}
         onChange={(next) => onChange?.(next)}
       />
@@ -673,6 +674,8 @@ export function StorageBackendDrawer({
         {/* Advanced JSON */}
         <Collapse
           ghost
+          destroyOnHidden
+          className={styles.advancedCollapse}
           items={[
             {
               key: "advanced",
