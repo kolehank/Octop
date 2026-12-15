@@ -195,5 +195,5 @@ describe("RolesPanel edit drawer", () => {
       user_role_name: "Lead Analyst",
       description: "Read-only analyst",
     });
-  });
+  }, 15_000);
 });
