@@ -29,6 +29,7 @@ test("buildSidecarEnv keeps the identity and loopback pins", () => {
   const built = env();
   assert.equal(built.OCTOP_DESKTOP_SHELL, "1");
   assert.equal(built.AGENTBUDDY_HOME, "/tmp/home");
+  assert.equal(built.OCTOP_SHELL_SHUTDOWN_STDIN, "1");
   // Built with node:path, so the separator follows the host.
   assert.equal(built.AGENTBUDDY_GREEN_PACKAGES, join("/tmp/portable", "packages"));
   assert.equal(built.AGENTBUDDY_BIND_HOST, "127.0.0.1");

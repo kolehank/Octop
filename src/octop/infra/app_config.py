@@ -34,6 +34,7 @@ _ENV_OVERRIDE_KEYS = (
     "AGENTBUDDY_CRON_TIMEZONE",
     "AGENTBUDDY_CORS_ORIGINS",
     "AGENTBUDDY_ENABLE_DASHBOARD",
+    "AGENTBUDDY_THEME",
     "AGENTBUDDY_ENABLE_API_DOCS",
     "AGENTBUDDY_REQUIRE_SETUP_PASSWORD",
     "AGENTBUDDY_MAX_UPLOAD_MB",
@@ -274,6 +275,7 @@ def _display_config(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         "enable_dashboard": _coerce_display_bool(
             data.get("enable_dashboard"), base.enable_dashboard
         ),
+        "theme": str(data.get("theme", base.theme) or base.theme).strip() or base.theme,
         "enable_api_docs": _coerce_display_bool(data.get("enable_api_docs"), base.enable_api_docs),
         "require_setup_password": _coerce_display_bool(
             data.get("require_setup_password"),
@@ -343,6 +345,8 @@ def _apply_structured(existing: dict[str, Any], incoming: dict[str, Any]) -> dic
     out["cors_origins"] = [str(item).strip() for item in origins if str(item).strip()]
     out["default_timezone"] = str(incoming.get("default_timezone", "")).strip()
     out["enable_dashboard"] = bool(incoming.get("enable_dashboard"))
+    theme = str(incoming.get("theme") or "default").strip() or "default"
+    out["theme"] = theme
     out["enable_api_docs"] = bool(incoming.get("enable_api_docs"))
     out["require_setup_password"] = bool(incoming.get("require_setup_password"))
     out["max_upload_mb"] = int(incoming["max_upload_mb"])
