@@ -41,6 +41,7 @@ def normalize_theme_id(value: object) -> str:
         raise ValueError("theme must be 1-64 characters of letters, digits, '.', '_', or '-'")
     return text
 
+
 _VALID_DRIVERS = frozenset({"sqlite", "postgresql"})
 
 _DATABASE_ENV_KEYS = (
