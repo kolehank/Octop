@@ -163,6 +163,9 @@ octop-browser = { workspace = true }
 [tool.hatch.build.targets.wheel]
 packages = ["src/octop"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"examples" = "octop/_examples"
+
 [tool.hatch.build]
 include = [
     "src/octop/**/*.py",
