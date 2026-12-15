@@ -24,6 +24,7 @@
   将 venv/bin/octop 统一包装为注入 SSL_CERT_FILE 的入口 wrapper(SQLite LD_LIBRARY_PATH
   兼容注入并入同一 wrapper)
 - 新建对话发出第一条消息后，仍保留已选模型、连接器、知识库、对话模式和审批策略。
+- 升级后首次启动服务前，使用命令行备份也会迁移已发布专家的本地快照，恢复后仍可安装这些专家。
 - 图片附件的 MIME 为空或 `application/octet-stream` 时，根据内容嗅探真实图片类型；覆盖内嵌图片、URL 下载及发送模型前的工作区图片引用物化，已有引用无需修改 checkpoint
 
 ## [1.2.1] - 2026-12-05

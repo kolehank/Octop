@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 EXAMPLES_SEEDED_KEY = "examples.seeded"
-EXAMPLES_DIR_ENV = "OCTOP_EXAMPLES_DIR"
+EXAMPLES_DIR_ENV = "AGENTBUDDY_EXAMPLES_DIR"
 
 
 def resolve_examples_dir() -> Path | None:
