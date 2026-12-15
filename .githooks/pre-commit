@@ -3,7 +3,7 @@
 # tests) + dashboard build. The full suite still runs in CI (`make all`); this is a
 # fast, change-aware local gate so commits don't wait on the whole test matrix.
 # Commits that only touch documentation (README*.md, docs/**, AGENTS.md, CLAUDE.md) skip
-the gate entirely —
+# the gate entirely —
 # a prose change cannot break lint/typecheck/tests, and the full gate costs minutes.
 # Enable once per clone:  make install-hooks
 # Bypass (emergency only): SKIP_PRECOMMIT=1 git commit ...
